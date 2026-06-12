@@ -12,3 +12,4 @@
 - User completed the IssueQueue wakeup/select lesson and found it valuable. Continue at similar or slightly higher density.
 - User continued to Lesson 0006 after DataPath. Keep exercises challenging enough to connect performance knobs together, not just define module names.
 - Lesson 0007 should preserve the user's correction: current KMHV3 has no independent Dispatch stage, so LSQ allocation should be taught as direct-placement / rename-boundary allocation even when upstream docs use "Dispatch" terminology.
+- User completed Lesson 0007 and asked for the next lesson to be committed. Lesson 0008 focuses on execution units as time resources: latency, throughput, pipelining, writeback ports, and issue feedback.

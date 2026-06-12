@@ -1,0 +1,92 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Execute / FU Latency / Writeback Reference</title>
+  <style>
+    :root { --ink:#20262a; --muted:#66727a; --line:#dbe1e5; --paper:#fbfaf7; --panel:#fff; --accent:#1f6feb; --good:#1b7f4b; --warn:#9a5b13; --bad:#a23b3b; --code:#f3f5f6; }
+    * { box-sizing:border-box; }
+    body { margin:0; background:var(--paper); color:var(--ink); font:16px/1.6 -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif; }
+    main { width:min(1080px, calc(100vw - 36px)); margin:40px auto 64px; }
+    h1,h2,h3 { line-height:1.18; margin:0; letter-spacing:0; }
+    h1 { font-size:34px; max-width:920px; }
+    h2 { font-size:22px; margin-top:34px; padding-top:22px; border-top:1px solid var(--line); }
+    p { margin:10px 0 0; }
+    code { font-family:ui-monospace,SFMono-Regular,Menlo,monospace; font-size:.92em; background:var(--code); border-radius:4px; padding:1px 4px; }
+    a { color:var(--accent); text-decoration-thickness:1px; text-underline-offset:3px; }
+    .subtitle { color:var(--muted); max-width:860px; margin-top:10px; }
+    table { width:100%; border-collapse:collapse; margin-top:14px; background:var(--panel); border:1px solid var(--line); }
+    th,td { text-align:left; vertical-align:top; padding:10px 12px; border-bottom:1px solid var(--line); }
+    th { color:var(--muted); font-size:13px; }
+    tr:last-child td { border-bottom:0; }
+    .grid { display:grid; grid-template-columns:repeat(4,1fr); gap:10px; margin-top:16px; }
+    .box { background:var(--panel); border:1px solid var(--line); border-radius:8px; padding:14px; min-height:128px; }
+    .box b { display:block; }
+    .good { border-top:4px solid var(--good); }
+    .warn { border-top:4px solid var(--warn); }
+    .bad { border-top:4px solid var(--bad); }
+    @media print { body{background:#fff;} main{width:100%; margin:0;} a{color:inherit; text-decoration:none;} table,.box{break-inside:avoid;} }
+    @media (max-width:900px) { .grid { grid-template-columns:1fr; } }
+  </style>
+</head>
+<body>
+<main>
+  <header>
+    <h1>Execute / FU Latency / Writeback 速查</h1>
+    <p class="subtitle">执行单元不是黑盒。FU 的数量、延迟、是否流水化、是否不确定延迟、写回端口归属，会反向决定 IssueQueue 哪些 uop 能发射。</p>
+  </header>
+
+  <section>
+    <h2>四个关键词</h2>
+    <table>
+      <thead><tr><th>关键词</th><th>含义</th><th>影响</th></tr></thead>
+      <tbody>
+        <tr><td>latency</td><td>输入 fire 后，结果多久可用于 writeback/bypass。</td><td>决定消费者何时可被推测唤醒。</td></tr>
+        <tr><td>throughput</td><td>FU 每几拍能接收一个新 uop。</td><td>决定同类指令能否连续发射。</td></tr>
+        <tr><td>pipelined</td><td>多周期 FU 是否能每拍接收新输入。</td><td>流水化乘法器和非流水除法器的资源占用完全不同。</td></tr>
+        <tr><td>writeback port</td><td>结果要写到哪个物理寄存器写口或写回网络。</td><td>同一拍写回冲突会提前限制 issue select。</td></tr>
+      </tbody>
+    </table>
+  </section>
+
+  <section>
+    <h2>固定延迟 vs 不确定延迟</h2>
+    <div class="grid">
+      <div class="box good"><b>固定延迟</b><p>ALU、部分 pipelined MUL/FMA 常可预测结果到达周期。</p></div>
+      <div class="box warn"><b>不确定延迟</b><p>DIV、load miss、uncache、某些向量路径完成时间不固定。</p></div>
+      <div class="box good"><b>投机唤醒</b><p>固定延迟让 IQ 提前唤醒消费者，减少等待。</p></div>
+      <div class="box bad"><b>重放/取消</b><p>预测错、端口冲突、flush 或不确定完成都可能让 uop 重发或取消。</p></div>
+    </div>
+  </section>
+
+  <section>
+    <h2>Issue 选择时要看什么</h2>
+    <table>
+      <thead><tr><th>检查项</th><th>为什么不是后面再说</th></tr></thead>
+      <tbody>
+        <tr><td>FU 是否可用</td><td>非流水或不确定延迟 FU 忙时，继续 issue 只会堵住端口。</td></tr>
+        <tr><td>DataPath 读口</td><td>没拿到 operand，OG0 会 cancel，浪费 issue 机会。</td></tr>
+        <tr><td>未来写回端口</td><td>两个固定延迟 uop 可能在同一未来周期争同一写口。</td></tr>
+        <tr><td>结果是否可 bypass</td><td>消费者 wakeup 太早但数据没到，会引发 replay 或保守等待。</td></tr>
+        <tr><td>flush / redirect</td><td>正在执行的年轻 uop 可能被取消，busy 状态也要同步恢复。</td></tr>
+      </tbody>
+    </table>
+  </section>
+
+  <section>
+    <h2>读设计时的模板</h2>
+    <table>
+      <thead><tr><th>看到一个 FU 先问</th><th>为什么</th></tr></thead>
+      <tbody>
+        <tr><td>它服务哪些 op class？</td><td>决定哪些 IQ 出口可以发到它。</td></tr>
+        <tr><td>latency 是固定还是不确定？</td><td>决定能否做精确的未来 wakeup/writeback 预约。</td></tr>
+        <tr><td>是否 pipelined？</td><td>决定多周期是否等于低吞吐。</td></tr>
+        <tr><td>写哪个寄存器类和端口？</td><td>决定 Int/Fp/Vec 写回冲突。</td></tr>
+        <tr><td>失败路径是什么？</td><td>DataPath cancel、load replay、branch redirect、exception 都会回流到调度。</td></tr>
+      </tbody>
+    </table>
+  </section>
+</main>
+</body>
+</html>

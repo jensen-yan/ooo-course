@@ -32,6 +32,9 @@ title: OOO Midcore Course
 7. [LSQ, Memory Ordering, and Replay](lessons/0007-lsq-memory-ordering-replay.html)  
    LoadQueue、StoreQueue、store-to-load forwarding、RAW violation、LoadQueueReplay。
 
+8. [Execute, FU Latency, and Writeback](lessons/0008-execute-fu-latency-writeback.html)  
+   ExuBlock、ExuUnit、FU latency、pipelined/non-pipelined、WbFuBusyTable、写回冲突。
+
 ## Reference Sheets
 
 - [Pipeline reference](reference/0001-ooo-backend-map.html)
@@ -41,6 +44,7 @@ title: OOO Midcore Course
 - [DataPath / RF ports](reference/0005-datapath-register-file-ports.html)
 - [ROB / Commit / Redirect](reference/0006-rob-commit-redirect.html)
 - [LSQ / Memory Ordering / Replay](reference/0007-lsq-memory-ordering-replay.html)
+- [Execute / FU Latency / Writeback](reference/0008-execute-fu-latency-writeback.html)
 
 ## Source Notes
 

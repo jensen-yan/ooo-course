@@ -14,6 +14,7 @@ This is a stateful teaching workspace for learning out-of-order, multi-issue CPU
 - Fifth lesson: [lessons/0005-datapath-register-file-ports.html](./lessons/0005-datapath-register-file-ports.html)
 - Sixth lesson: [lessons/0006-rob-commit-redirect.html](./lessons/0006-rob-commit-redirect.html)
 - Seventh lesson: [lessons/0007-lsq-memory-ordering-replay.html](./lessons/0007-lsq-memory-ordering-replay.html)
+- Eighth lesson: [lessons/0008-execute-fu-latency-writeback.html](./lessons/0008-execute-fu-latency-writeback.html)
 - Pipeline reference: [reference/0001-ooo-backend-map.html](./reference/0001-ooo-backend-map.html)
 - XS-GEM5 code map: [reference/0002-xs-gem5-code-map.html](./reference/0002-xs-gem5-code-map.html)
 - Direct placement reference: [reference/0003-direct-placement-tradeoffs.html](./reference/0003-direct-placement-tradeoffs.html)
@@ -21,6 +22,7 @@ This is a stateful teaching workspace for learning out-of-order, multi-issue CPU
 - DataPath reference: [reference/0005-datapath-register-file-ports.html](./reference/0005-datapath-register-file-ports.html)
 - ROB / Commit / Redirect reference: [reference/0006-rob-commit-redirect.html](./reference/0006-rob-commit-redirect.html)
 - LSQ / Memory Ordering / Replay reference: [reference/0007-lsq-memory-ordering-replay.html](./reference/0007-lsq-memory-ordering-replay.html)
+- Execute / FU Latency / Writeback reference: [reference/0008-execute-fu-latency-writeback.html](./reference/0008-execute-fu-latency-writeback.html)
 
 ## Suggested Sequence
 
@@ -31,4 +33,5 @@ This is a stateful teaching workspace for learning out-of-order, multi-issue CPU
 5. Lesson 0005: DataPath, register file read/write ports, bypass, and Reg Cache.
 6. Lesson 0006: ROB, commit, redirect, precise exception, snapshot/walk recovery, and why recovery bandwidth is a performance parameter.
 7. Lesson 0007: LSQ, memory ordering, store commit, replay, store-to-load forwarding, and load/store violation recovery.
-8. Then: Execute / FunctionUnit latency model, writeback pressure, and FU-specific replay paths.
+8. Lesson 0008: Execute / FunctionUnit latency model, pipelined vs non-pipelined FU behavior, writeback pressure, and FU-specific replay paths.
+9. Then: Branch redirect, prediction recovery, frontend refill, and total misprediction penalty.
