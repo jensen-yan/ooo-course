@@ -1,0 +1,82 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Commercial Core Reading Framework</title>
+  <style>
+    :root{--ink:#20262a;--muted:#66727a;--line:#dbe1e5;--paper:#fbfaf7;--panel:#fff;--accent:#1f6feb;--good:#1b7f4b;--warn:#9a5b13;--bad:#a23b3b;--code:#f3f5f6}
+    *{box-sizing:border-box} body{margin:0;background:var(--paper);color:var(--ink);font:16px/1.62 -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif}
+    main{width:min(1120px,calc(100vw - 36px));margin:40px auto 70px} h1,h2{line-height:1.18;margin:0} h1{font-size:34px}.subtitle{color:var(--muted);max-width:900px;margin-top:10px}
+    h2{font-size:22px;margin-top:34px;padding-top:22px;border-top:1px solid var(--line)} a{color:var(--accent)} code{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;background:var(--code);border-radius:4px;padding:1px 4px}
+    table{width:100%;border-collapse:collapse;margin-top:14px;background:var(--panel);border:1px solid var(--line)} th,td{text-align:left;vertical-align:top;padding:10px 12px;border-bottom:1px solid var(--line)} th{color:var(--muted);font-size:13px} tr:last-child td{border-bottom:0}
+    .note{background:var(--panel);border:1px solid var(--line);border-left:4px solid var(--accent);border-radius:8px;padding:14px;margin-top:14px}
+    @media print{body{background:#fff}main{width:100%;margin:0}}
+  </style>
+</head>
+<body>
+<main>
+  <header>
+    <h1>商用核阅读框架</h1>
+    <p class="subtitle">商业高性能核的很多后端细节不会公开。正确读法不是追逐孤立参数，而是把信息分层：官方公开、优化手册、性能计数器、微基准测量、逆向推断、传闻。</p>
+  </header>
+
+  <section>
+    <h2>可信度分层</h2>
+    <table>
+      <thead><tr><th>信息层</th><th>能相信什么</th><th>不能直接推出什么</th></tr></thead>
+      <tbody>
+        <tr><td>官方产品页</td><td>产品定位、ISA/扩展、缓存/频率/性能功耗口径中的一部分。</td><td>ROB、IQ、PRF、bypass、真实 pipeline stage 数。</td></tr>
+        <tr><td>官方优化手册</td><td>软件可观察的 latency/throughput、对齐、prefetch、分支/访存建议。</td><td>完整物理实现和每个内部队列真实大小。</td></tr>
+        <tr><td>性能计数器</td><td>stall 分类、cache/TLB/branch/machine clear 等行为线索。</td><td>每个事件名背后的 RTL 结构一一对应。</td></tr>
+        <tr><td>微基准/逆向</td><td>端口竞争、吞吐、依赖链延迟、ROB-like 窗口估计。</td><td>没有误差的官方参数。</td></tr>
+        <tr><td>传闻/泄露</td><td>最多当作问题线索。</td><td>不要作为课程结论或设计依据。</td></tr>
+      </tbody>
+    </table>
+  </section>
+
+  <section>
+    <h2>比较一个核的 7 个坐标</h2>
+    <table>
+      <tbody>
+        <tr><td>目标负载</td><td>桌面交互、移动能效、服务器吞吐、AI/媒体、嵌入式实时，目标不同会改变所有资源选择。</td></tr>
+        <tr><td>前端</td><td>预测、fetch/decode、uop cache/loop buffer/FTQ，决定后端吃到的是正确指令还是错路径垃圾。</td></tr>
+        <tr><td>窗口</td><td>ROB、scheduler、LSQ、PRF 是否一起放大；单独放大任何一个都容易变成假峰值。</td></tr>
+        <tr><td>执行网络</td><td>整数、load/store、FP/Vec、branch、special pipe 的端口和 bypass 是否匹配 workload。</td></tr>
+        <tr><td>恢复</td><td>分支/load/exception redirect 的解析点、flush 宽度、snapshot/walk 方式。</td></tr>
+        <tr><td>物理实现</td><td>频率目标、线长、banking、局部化、读写口仲裁，是“能不能做大”的硬边界。</td></tr>
+        <tr><td>产品约束</td><td>面积、功耗、验证周期、工艺、SoC 集成、缓存层级和内存系统。</td></tr>
+      </tbody>
+    </table>
+  </section>
+
+  <section>
+    <h2>Midcore 对比时的核心问题</h2>
+    <div class="note">
+      <p>不要问“这个 midcore 有没有旗舰核宽”。要问：在相似面积/功耗下，它有没有把最常见的真实瓶颈处理好，比如前端错路少、rename 不频繁卡、load 能保持 MLP、store 提交不拖尾、redirect 够短、RF/bypass 不拖频率。</p>
+    </div>
+    <table>
+      <thead><tr><th>如果旗舰核更强</th><th>midcore 该怎么赢回一部分</th></tr></thead>
+      <tbody>
+        <tr><td>更大窗口覆盖更长 miss</td><td>用更均衡的 LSQ/MSHR/replay 和更准预测提高有效窗口利用率。</td></tr>
+        <tr><td>更多执行端口</td><td>局部化 IQ 和 RF 端口，把常见整数/load 场景跑稳。</td></tr>
+        <tr><td>更强向量/矩阵吞吐</td><td>给足通用 FP/Vec，但避免专用吞吐吞掉全核面积频率预算。</td></tr>
+        <tr><td>更激进前端</td><td>用短恢复、FTQ/BPU 协同减少 mispredict 的后端浪费。</td></tr>
+      </tbody>
+    </table>
+  </section>
+
+  <section>
+    <h2>避免四种错误比较</h2>
+    <table>
+      <tbody>
+        <tr><td>只比 decode width</td><td>入口宽度没有 ROB/PRF/LSQ/IQ/commit 配套，会被背压吃掉。</td></tr>
+        <tr><td>只比 ROB</td><td>错路径填满大 ROB 也是浪费；窗口价值取决于预测、访存和释放速度。</td></tr>
+        <tr><td>只比 FU 数</td><td>执行吞吐受 issue、operand read、bypass、writeback、commit 共同约束。</td></tr>
+        <tr><td>只比 benchmark 分数</td><td>分数混合了工艺、频率、缓存、编译器、内存、系统策略，不等于后端微结构优劣。</td></tr>
+      </tbody>
+    </table>
+  </section>
+</main>
+</body>
+</html>

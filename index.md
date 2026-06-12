@@ -53,6 +53,15 @@ title: OOO Midcore Course
 14. [Midcore Capstone Design](lessons/0014-midcore-capstone-design.html)  
     综合设计一个 8-wide midcore 后端，并解释资源配平。
 
+15. [Vector/FP Deep Dive](lessons/0015-vector-fp-deep-dive.html)
+    深入 RF 端口、vtype/vl/vstart、FP/Vec FU、向量访存、精确异常和时序面积约束。
+
+16. [Commercial Core Deep Comparison](lessons/0016-commercial-core-deep-comparison.html)
+    用证据分层和瓶颈迁移方法比较旗舰商用核、移动大核、midcore、小核。
+
+17. [XS-GEM5 Reading Trails](lessons/0017-xs-gem5-reading-trails.html)
+    按 Rename、Issue/FU、LSQ/Replay、Commit/Recovery 四条线读 XS-GEM5 代码。
+
 ## Reference Sheets
 
 - [Pipeline reference](reference/0001-ooo-backend-map.html)
@@ -69,10 +78,13 @@ title: OOO Midcore Course
 - [Commercial Core Comparison](reference/0012-commercial-core-comparison.html)
 - [XS-GEM5 Code Reading Map](reference/0013-xs-gem5-code-reading-map.html)
 - [Midcore Design Checklist](reference/0014-midcore-design-checklist.html)
+- [Vector / FP Deep Dive Checklist](reference/0015-vector-fp-deep-dive-checklist.html)
+- [Commercial Core Reading Framework](reference/0016-commercial-core-reading-framework.html)
+- [XS-GEM5 Reading Trails](reference/0017-xs-gem5-reading-trails.html)
 
 ## Planned Arc
 
-这门课现在是一条 14 讲完整路径。前 9 讲建立乱序后端主闭环；第 10-14 讲完成系统级吞吐、向量/浮点资源缩放、顶尖商用核对比、XS-GEM5 代码导读，以及综合设计题。
+这门课现在是一条 14 讲核心路径，加 3 讲深水区补充。前 9 讲建立乱序后端主闭环；第 10-14 讲完成系统级吞吐、向量/浮点资源缩放、顶尖商用核对比、XS-GEM5 代码导读，以及综合设计题；第 15-17 讲把 Vector/FP、商用核比较、XS-GEM5 代码阅读扩展到更适合组内深入讨论的版本。
 
 ## Source Notes
 

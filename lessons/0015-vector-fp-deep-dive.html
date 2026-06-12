@@ -1,0 +1,157 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Lesson 0015 - Vector / FP 深水区</title>
+  <style>
+    :root{--ink:#20262a;--muted:#66727a;--line:#dbe1e5;--paper:#fbfaf7;--panel:#fff;--accent:#1f6feb;--good:#1b7f4b;--warn:#9a5b13;--bad:#a23b3b;--code:#f3f5f6}
+    *{box-sizing:border-box} body{margin:0;color:var(--ink);background:var(--paper);font:16px/1.66 -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif}
+    main{width:min(1160px,calc(100vw - 36px));margin:38px auto 76px} h1,h2,h3{line-height:1.18;margin:0} h1{font-size:36px;max-width:1000px} h2{font-size:23px;margin-top:42px;padding-top:24px;border-top:1px solid var(--line)} h3{font-size:18px;margin-top:20px}
+    p{margin:10px 0 0}.subtitle{color:var(--muted);max-width:940px;margin-top:10px}.meta{display:flex;flex-wrap:wrap;gap:8px;margin-top:18px}.pill{border:1px solid var(--line);border-radius:999px;padding:4px 10px;color:var(--muted);background:var(--panel);font-size:13px}
+    a{color:var(--accent)} code{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;background:var(--code);border-radius:4px;padding:1px 4px} pre{background:#172026;color:#eef6f8;padding:14px;border-radius:8px;overflow:auto;margin-top:14px;font-size:14px;line-height:1.52}
+    table{width:100%;border-collapse:collapse;margin-top:14px;background:var(--panel);border:1px solid var(--line)} th,td{text-align:left;vertical-align:top;padding:10px 12px;border-bottom:1px solid var(--line)} th{color:var(--muted);font-size:13px} tr:last-child td{border-bottom:0}
+    .callout,.scenario{background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:15px}.callout{border-left:4px solid var(--accent)}.grid{display:grid;grid-template-columns:repeat(3,1fr);gap:12px;margin-top:16px}.box{background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:14px}.box b{display:block}.good{border-top:4px solid var(--good)}.warn{border-top:4px solid var(--warn)}.bad{border-top:4px solid var(--bad)} details{margin-top:12px;background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:12px 14px}summary{cursor:pointer;font-weight:700}
+    @media(max-width:940px){.grid{grid-template-columns:1fr}} @media print{body{background:#fff}main{width:100%;margin:0}}
+  </style>
+</head>
+<body>
+<main>
+  <header>
+    <h1>Lesson 0015: Vector / FP 深水区 - 宽数据如何拖动整个后端</h1>
+    <p class="subtitle">第 11 讲给了方向，但还不够。这里我们把向量/浮点当作一个“后端压力放大器”来读：它放大 RF 端口、issue 延迟、写回冲突、LSQ 压力、异常恢复和物理实现难度。目标不是背所有向量指令，而是学会判断：一个设计为什么不能只靠多堆几个 SIMD/FMA 单元变快。</p>
+    <div class="meta"><span class="pill">预计 70-90 分钟</span><span class="pill">主题：Vector / FP / RF / FU / precise state</span><span class="pill">难度：深水区</span></div>
+  </header>
+
+  <section>
+    <h2>一、先拆开三种“宽”</h2>
+    <p>很多向量讨论会混用“宽”：8-wide rename、5 个 SIMD issue port、128-bit vector RF、VL 很大。这些不是同一种宽度。</p>
+    <table>
+      <thead><tr><th>宽度</th><th>它限制什么</th><th>它不保证什么</th></tr></thead>
+      <tbody>
+        <tr><td>入口宽度</td><td>一拍能 rename/allocate 多少 uop。</td><td>不保证 FP/Vec 都能同时拿到读口、FU 和写回口。</td></tr>
+        <tr><td>issue 宽度</td><td>一拍能从某类 IQ 发多少 uop。</td><td>不保证 FU 每拍能收，尤其 non-pipelined 或慢 pipe。</td></tr>
+        <tr><td>数据路径宽度</td><td>每个操作处理多少 bit/lane。</td><td>不等于一拍能提交多少架构指令，也不等于不占 ROB/LSQ。</td></tr>
+        <tr><td>向量长度</td><td>一条架构指令覆盖多少元素。</td><td>实现内部可能拆成多拍、多 uop、多子请求。</td></tr>
+      </tbody>
+    </table>
+    <div class="callout">
+      <p><strong>关键直觉：</strong>Vector/FP 不只是“更多算术”。它是把一条指令变成更宽的数据、更长的时间、更复杂的状态和更多的端口请求。</p>
+    </div>
+  </section>
+
+  <section>
+    <h2>二、KMHV3 的三个直接锚点</h2>
+    <p>把这个主题落到 XS-GEM5，先看三个文件，不要急着钻 C++。</p>
+    <pre><code>configs/example/kmhv3.py
+configs/common/FUScheduler.py
+src/cpu/FuncUnit.py</code></pre>
+    <table>
+      <thead><tr><th>锚点</th><th>你应该读出的硬件意思</th></tr></thead>
+      <tbody>
+        <tr><td><code>numPhysFloatRegs = 256</code></td><td>FP/Vec 方向的 rename 资源比整数更重，因为长延迟和宽数据会延长寄存器生命周期。</td></tr>
+        <tr><td><code>fpIQ0..fpIQ3</code></td><td>FP ALU/MAC/SLOW 被拆成多个 IQ 和端口，避免一个全局大 wakeup/select 网络。</td></tr>
+        <tr><td><code>vecIQ0 inports=5 size=16+16+10</code></td><td>向量单元集中在专门队列，入口和选择都不是“无限接收”。</td></tr>
+        <tr><td><code>scheduleToExecDelay=3</code></td><td>从选中到真正执行中间插了更长的 operand/read/transport 时序预算。</td></tr>
+        <tr><td><code>opLat</code> / <code>pipelined</code></td><td>结果何时可用，以及 FU 是否能每拍接新活，是两个不同约束。</td></tr>
+      </tbody>
+    </table>
+  </section>
+
+  <section>
+    <h2>三、DataPath 告诉你的真正成本：寄存器堆</h2>
+    <p>香山 DataPath 文档很值得细读。它不是只说“有向量寄存器堆”，而是把 vector RF 拆成多个堆：保存普通向量寄存器的 <code>VfRegFile</code>、单独保存 <code>v0</code> 的 <code>V0RegFile</code>、保存 <code>vl</code> 状态的 <code>VlRegFile</code>。这就是物理设计味道：把语义上相关但访问模式不同的状态拆开。</p>
+    <table>
+      <thead><tr><th>结构</th><th>为什么重要</th><th>设计味道</th></tr></thead>
+      <tbody>
+        <tr><td>FP RF</td><td>标量 FP 和部分向量/浮点路径要大量读写。</td><td>FMA 可能需要 3 个源，端口很快变贵。</td></tr>
+        <tr><td>VfRegFile</td><td>保存大部分向量数据，位宽和端口都很重。</td><td>banking 和仲裁比 FU 个数更容易决定频率。</td></tr>
+        <tr><td>V0RegFile</td><td><code>v0</code> 常作为 mask，访问模式特殊。</td><td>把 mask 热点从普通 vector RF 中切出去。</td></tr>
+        <tr><td>VlRegFile</td><td><code>vl</code> 是每条向量指令解释元素数量的核心状态。</td><td>控制状态也需要像数据一样被后端携带和恢复。</td></tr>
+      </tbody>
+    </table>
+    <p>这里能看到一个高级设计取舍：有些拆分看起来增加模块数量，实际上是在减少全局端口压力和长线互连。大核和 midcore 都会做这种局部化，只是预算不同。</p>
+  </section>
+
+  <section>
+    <h2>四、vset/vtype/vl/vstart 不是“普通寄存器读写”</h2>
+    <p>RISC-V Vector 的关键状态会影响后续向量指令如何执行。<code>vsetvli</code> 一类指令不是普通算术指令，它改变后续 vector op 的解释方式。后端必须知道一条向量指令执行时对应的配置状态，而异常恢复还要知道执行到哪个元素。</p>
+    <table>
+      <thead><tr><th>状态</th><th>后端问题</th><th>为什么比标量难</th></tr></thead>
+      <tbody>
+        <tr><td><code>vtype</code></td><td>元素宽度、寄存器分组、tail/mask 行为会影响拆分和执行。</td><td>同一 opcode 在不同配置下资源需求不同。</td></tr>
+        <tr><td><code>vl</code></td><td>有效元素数量决定多少 lane/sub-op 有意义。</td><td>不是固定 latency/throughput 的简单标量 op。</td></tr>
+        <tr><td><code>vstart</code></td><td>异常后从哪个元素继续。</td><td>一条架构指令内部可能已经部分完成。</td></tr>
+        <tr><td><code>mask/v0</code></td><td>哪些元素产生写回、异常、访存。</td><td>每个 lane 的有效性都可能不同。</td></tr>
+        <tr><td><code>fflags</code></td><td>浮点异常标志需要和精确提交配合。</td><td>多个 lane 的异常标志要合并到架构状态。</td></tr>
+      </tbody>
+    </table>
+    <div class="callout">
+      <p><strong>一句话：</strong>vector 的乱序执行可以在内部很激进，但架构层面必须表现得像一条指令在一个精确点提交或异常。</p>
+    </div>
+  </section>
+
+  <section>
+    <h2>五、FP 单元：吞吐和延迟要分开看</h2>
+    <p>香山 FP 文档把标量浮点分成 falu、fmac、fcvt、fDivSqrt。这个分类本身就是设计提示：加法/比较、乘加、转换、除法/开方的延迟、流水化、面积和使用频率完全不同。</p>
+    <table>
+      <thead><tr><th>单元类型</th><th>典型行为</th><th>设计取舍</th></tr></thead>
+      <tbody>
+        <tr><td>falu</td><td>add/sub/min/max/compare/class 等。</td><td>常用，适合较高吞吐和稳定流水。</td></tr>
+        <tr><td>fmac</td><td>mul/fma，是很多数值核心的吞吐主力。</td><td>源操作数多，RF 读口和 bypass 压力大。</td></tr>
+        <tr><td>fcvt</td><td>类型转换和整数/浮点搬运。</td><td>常跨整数/FP 域，容易牵涉额外端口和路径。</td></tr>
+        <tr><td>fDivSqrt</td><td>除法/平方根，慢且面积不小。</td><td>通常不能像 FMA 一样堆很多，隔离慢路径更重要。</td></tr>
+      </tbody>
+    </table>
+    <p>在 XS-GEM5 里读 <code>FuncUnit.py</code> 的时候，要把 <code>opLat</code> 和 <code>pipelined</code> 分开：一个 8-cycle 但 fully pipelined 的 FMA，可以每拍接一个新操作；一个 non-pipelined 的 slow op，会长时间占住 FU 资源。</p>
+  </section>
+
+  <section>
+    <h2>六、Vector 单元：更像一个小后端</h2>
+    <p>香山向量 FU 文档列出 vset、整数向量 ALU、permute、multiply-accumulate、divide、vector FP ALU/FMA/div/convert、load/store 等多类功能。真正的难点不是“支持哪些指令”，而是这些指令的资源形态差异很大。</p>
+    <div class="grid">
+      <div class="box good"><b>regular compute</b><p>向量加法、FMA，吞吐主要受 lane、RF、writeback 限制。</p></div>
+      <div class="box warn"><b>permute / slide</b><p>跨 lane 数据移动，容易被 shuffle 网络和读写路径限制。</p></div>
+      <div class="box bad"><b>indexed memory</b><p>离散地址访问更像很多标量 load，TLB/cache/replay 压力大。</p></div>
+    </div>
+    <p>所以 midcore 通常不会无限放大 vector 峰值。它会保证常用 FP/Vec 性能足够好，同时避免向量网络吃掉全核频率、面积和验证预算。</p>
+  </section>
+
+  <section>
+    <h2>七、向量访存：LSQ 的压力测试</h2>
+    <p>标量 load 已经需要 LQ identity、store forwarding、内存依赖预测、replay。向量 load/store 会把这些问题放大：一条架构指令可能对应多个地址、多个 cache line、多个 TLB 查询、多个可能 replay 的子请求。</p>
+    <table>
+      <thead><tr><th>访存形态</th><th>后端压力</th><th>设计问题</th></tr></thead>
+      <tbody>
+        <tr><td>unit-stride</td><td>带宽压力大，但地址规律。</td><td>能不能合并请求，减少 LSQ 和 DCache port 压力。</td></tr>
+        <tr><td>strided</td><td>地址生成和 bank conflict 更复杂。</td><td>TLB/DCache 是否能接住跨行访问。</td></tr>
+        <tr><td>indexed/gather</td><td>地址离散，像一组标量 load。</td><td>replay、异常定位、乱序完成都更难。</td></tr>
+        <tr><td>segment</td><td>结构化多字段访问。</td><td>拆分、合并、提交、异常边界都要协调。</td></tr>
+      </tbody>
+    </table>
+  </section>
+
+  <section>
+    <h2>八、三个高级练习</h2>
+    <div class="scenario">
+      <p><strong>练习 1：</strong>你把 <code>vecIQ0</code> 的 SIMD issue port 从 5 个加到 8 个，但不增加 vector RF 写口和全局 writeback。</p>
+      <details><summary>参考思路</summary><p>峰值 select 能力增加，但持续吞吐可能不变。真正限制可能在 operand read、FU 内部流水、writeback arbitration、bypass 和 commit。更糟糕的是，更多发射端口会加重选择网络和物理布线，可能降低频率。</p></details>
+    </div>
+    <div class="scenario" style="margin-top:12px;">
+      <p><strong>练习 2：</strong>为什么 <code>v0</code> mask 值得单独从普通 vector RF 里拆出来？</p>
+      <details><summary>参考思路</summary><p>mask 是很多向量指令的公共控制输入，访问频繁且语义特殊。如果和大 vector RF 混在一起，会放大普通数据路径的端口竞争。拆出来可以让热点控制状态走更小、更局部的结构。</p></details>
+    </div>
+    <div class="scenario" style="margin-top:12px;">
+      <p><strong>练习 3：</strong>一条 indexed vector load 中第 5 个元素触发异常，前 4 个元素已经算出结果。如何保证精确异常？</p>
+      <details><summary>参考思路</summary><p>实现内部可以记录部分完成状态，但架构层面要能通过 vstart 或等价机制从正确元素恢复。commit 不能让异常后的架构状态像“半条指令随便提交”一样外露。</p></details>
+    </div>
+  </section>
+
+  <section>
+    <h2>九、本讲总账</h2>
+    <p>Vector/FP 的真正难点是资源耦合：FU 多了不一定快，RF 端口、bypass、writeback、LSQ、replay、精确异常和物理时序一起决定上限。读 KMHV3 时，<code>vecIQ0</code>、FP IQ 分块、DataPath 的 vector RF 拆分、<code>scheduleToExecDelay</code>，都是“工程上如何把宽数据接进乱序后端”的证据。</p>
+    <p>课后阅读：<a href="https://docs.xiangshan.cc/projects/design/zh-cn/kunminghu-v3/backend/DataPath/DataPath/">香山 DataPath</a>、<a href="https://docs.xiangshan.cc/projects/design/zh-cn/kunminghu-v3/backend/FunctionUnit/FpFunctionUnit/">FP Function Unit</a>、<a href="https://docs.xiangshan.cc/projects/design/zh-cn/kunminghu-v3/backend/FunctionUnit/VecFunctionUnit/">Vector Function Unit</a>，对照 <a href="../reference/0015-vector-fp-deep-dive-checklist.html">Vector / FP 深水区速查</a>。</p>
+  </section>
+</main>
+</body>
+</html>

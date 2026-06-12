@@ -21,6 +21,9 @@ This is a stateful teaching workspace for learning out-of-order, multi-issue CPU
 - Twelfth lesson: [lessons/0012-commercial-core-comparison.html](./lessons/0012-commercial-core-comparison.html)
 - Thirteenth lesson: [lessons/0013-xs-gem5-code-reading.html](./lessons/0013-xs-gem5-code-reading.html)
 - Fourteenth lesson: [lessons/0014-midcore-capstone-design.html](./lessons/0014-midcore-capstone-design.html)
+- Fifteenth lesson: [lessons/0015-vector-fp-deep-dive.html](./lessons/0015-vector-fp-deep-dive.html)
+- Sixteenth lesson: [lessons/0016-commercial-core-deep-comparison.html](./lessons/0016-commercial-core-deep-comparison.html)
+- Seventeenth lesson: [lessons/0017-xs-gem5-reading-trails.html](./lessons/0017-xs-gem5-reading-trails.html)
 - Pipeline reference: [reference/0001-ooo-backend-map.html](./reference/0001-ooo-backend-map.html)
 - XS-GEM5 code map: [reference/0002-xs-gem5-code-map.html](./reference/0002-xs-gem5-code-map.html)
 - Direct placement reference: [reference/0003-direct-placement-tradeoffs.html](./reference/0003-direct-placement-tradeoffs.html)
@@ -35,6 +38,9 @@ This is a stateful teaching workspace for learning out-of-order, multi-issue CPU
 - Commercial Core Comparison reference: [reference/0012-commercial-core-comparison.html](./reference/0012-commercial-core-comparison.html)
 - XS-GEM5 Code Reading Map: [reference/0013-xs-gem5-code-reading-map.html](./reference/0013-xs-gem5-code-reading-map.html)
 - Midcore Design Checklist: [reference/0014-midcore-design-checklist.html](./reference/0014-midcore-design-checklist.html)
+- Vector / FP Deep Dive Checklist: [reference/0015-vector-fp-deep-dive-checklist.html](./reference/0015-vector-fp-deep-dive-checklist.html)
+- Commercial Core Reading Framework: [reference/0016-commercial-core-reading-framework.html](./reference/0016-commercial-core-reading-framework.html)
+- XS-GEM5 Reading Trails: [reference/0017-xs-gem5-reading-trails.html](./reference/0017-xs-gem5-reading-trails.html)
 
 ## Suggested Sequence
 
@@ -52,7 +58,10 @@ This is a stateful teaching workspace for learning out-of-order, multi-issue CPU
 12. Lesson 0012: commercial-core comparison and midcore positioning.
 13. Lesson 0013: XS-GEM5 code-reading route from configuration to C++ detail.
 14. Lesson 0014: capstone design exercise for an 8-wide midcore backend.
+15. Lesson 0015: deeper Vector/FP scaling across RF ports, FU latency, vector state, memory, and precise exceptions.
+16. Lesson 0016: deeper commercial-core comparison with source confidence levels and bottleneck migration.
+17. Lesson 0017: XS-GEM5 code-reading trails for Rename, Issue/FU, LSQ/Replay, and Commit/Recovery.
 
 ## Planned Length
 
-The course is now a 14-lesson complete path. Lessons 1-9 build the main out-of-order backend control loop; Lessons 10-14 consolidate system-level throughput, vector/fp scaling, commercial comparison, XS-GEM5 code reading, and a capstone design exercise.
+The course is now a 14-lesson core path plus 3 deep-dive supplements. Lessons 1-9 build the main out-of-order backend control loop; Lessons 10-14 consolidate system-level throughput, vector/fp scaling, commercial comparison, XS-GEM5 code reading, and a capstone design exercise; Lessons 15-17 deepen the areas that need more engineering judgment for group discussion.

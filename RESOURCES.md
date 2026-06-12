@@ -28,6 +28,8 @@
   Primary source for upstream gem5's O3 model stages and the IEW stage, including how dispatch, issue, execute, and writeback are grouped in gem5.
 - [Intel 64 and IA-32 architecture manuals](https://www.intel.com/content/www/us/en/developer/articles/technical/intel-sdm.html)
   Official Intel reference hub. Use for architectural behavior, performance-monitoring events, and optimization manuals when comparing commercial x86 cores from the software-observable side.
+- [Apple M4 official announcement](https://www.apple.com/newsroom/2024/05/apple-introduces-m4-chip/)
+  Official Apple product-level source. Use only for public product positioning and high-level performance/efficiency claims, not for private backend structures.
 - Local: [/Users/yanyue/Downloads/后端上手指南.md](file:///Users/yanyue/Downloads/%E5%90%8E%E7%AB%AF%E4%B8%8A%E6%89%8B%E6%8C%87%E5%8D%97.md)
   User-provided onboarding guide. Use for the course sequence: normal instruction flow, redirect path, debug orientation, ROB index tracing, and module-as-black-box learning strategy.
 - Local: [/Users/yanyue/workspace/cursor-test/GEM5/README.md](file:///Users/yanyue/workspace/cursor-test/GEM5/README.md)
@@ -44,6 +46,8 @@
   XS-GEM5 dispatch/writeback implementation. Use for concrete code-level lifecycle tracing after Rename.
 - Local: [/Users/yanyue/workspace/cursor-test/GEM5/src/cpu/o3/rename_map.cc](file:///Users/yanyue/workspace/cursor-test/GEM5/src/cpu/o3/rename_map.cc)
   XS-GEM5 rename-map implementation, including free-list allocation, bypass rename for move elimination/constant folding, and physical-register reference count handling.
+- Local: [/Users/yanyue/workspace/cursor-test/GEM5/src/cpu/FuncUnit.py](file:///Users/yanyue/workspace/cursor-test/GEM5/src/cpu/FuncUnit.py)
+  XS-GEM5 function-unit abstraction. Use for `opLat`, `pipelined`, and FU descriptor semantics in execute/writeback and vector/fp deep dives.
 
 ## Wisdom (Communities)
 
@@ -56,5 +60,5 @@
 
 ## Gaps
 
-- Commercial Apple/AMD/Arm core internals need a carefully curated source pack. Exact backend structures are often inferred from measurements, patents, compiler scheduling models, or third-party die/microbenchmark analysis, so future lessons should label source confidence explicitly.
+- Commercial Apple/AMD/Arm core internals need a carefully curated source pack. Lesson 0016 now teaches source confidence explicitly, but exact backend structures should still be treated as official only when vendor documentation says so.
 - Kunminghu V2 RTL documentation should be indexed separately if a stable local or public copy is available. For now, the local XS-GEM5 README and V3 docs are the stable anchors.

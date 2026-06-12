@@ -1,0 +1,93 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>XS-GEM5 Reading Trails</title>
+  <style>
+    :root{--ink:#20262a;--muted:#66727a;--line:#dbe1e5;--paper:#fbfaf7;--panel:#fff;--accent:#1f6feb;--code:#f3f5f6;--good:#1b7f4b;--warn:#9a5b13}
+    *{box-sizing:border-box} body{margin:0;background:var(--paper);color:var(--ink);font:16px/1.62 -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif}
+    main{width:min(1120px,calc(100vw - 36px));margin:40px auto 70px} h1,h2{line-height:1.18;margin:0} h1{font-size:34px}.subtitle{color:var(--muted);max-width:900px;margin-top:10px}
+    h2{font-size:22px;margin-top:34px;padding-top:22px;border-top:1px solid var(--line)} code{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;background:var(--code);border-radius:4px;padding:1px 4px}
+    table{width:100%;border-collapse:collapse;margin-top:14px;background:var(--panel);border:1px solid var(--line)} th,td{text-align:left;vertical-align:top;padding:10px 12px;border-bottom:1px solid var(--line)} th{color:var(--muted);font-size:13px} tr:last-child td{border-bottom:0}
+    .note{background:var(--panel);border:1px solid var(--line);border-left:4px solid var(--accent);border-radius:8px;padding:14px;margin-top:14px}
+    @media print{body{background:#fff}main{width:100%;margin:0}}
+  </style>
+</head>
+<body>
+<main>
+  <header>
+    <h1>XS-GEM5 四条代码阅读线</h1>
+    <p class="subtitle">读 XS-GEM5 时不要从 call stack 的深处开始。每次只带一个硬件问题进去：入口为什么卡、issue 为什么发不动、load 为什么 replay、commit/redirect 为什么排水慢。</p>
+  </header>
+
+  <section>
+    <h2>总顺序</h2>
+    <table>
+      <thead><tr><th>层级</th><th>读什么</th><th>产出</th></tr></thead>
+      <tbody>
+        <tr><td>配置</td><td><code>configs/example/kmhv3.py</code>、<code>configs/common/FUScheduler.py</code></td><td>资源预算图：宽度、容量、端口、延迟。</td></tr>
+        <tr><td>参数语义</td><td><code>src/cpu/o3/BaseO3CPU.py</code>、<code>src/cpu/FuncUnit.py</code></td><td>每个参数模拟哪类硬件约束。</td></tr>
+        <tr><td>流动路径</td><td><code>rename.cc</code>、<code>iew.cc</code>、<code>inst_queue.cc</code>、<code>lsq*.cc</code>、<code>commit.cc</code></td><td>指令和反压如何在周期模型里移动。</td></tr>
+        <tr><td>统计验证</td><td>仿真 stats、debug flags、局部 trace。</td><td>你的瓶颈假设有没有被数据支持。</td></tr>
+      </tbody>
+    </table>
+  </section>
+
+  <section>
+    <h2>Trail A: Rename / Direct Placement</h2>
+    <table>
+      <tbody>
+        <tr><td>问题</td><td>为什么 8-wide rename 没有稳定 8-wide 入队？</td></tr>
+        <tr><td>先看</td><td><code>kmhv3.py</code> 中 <code>renameWidth</code>、<code>enableDispatchStage=False</code>、ROB/PRF/LSQ 参数。</td></tr>
+        <tr><td>再看</td><td><code>rename.cc</code>、<code>rename.hh</code>、<code>free_list.*</code>、<code>rename_map.*</code>、<code>rob.*</code>。</td></tr>
+        <tr><td>硬件翻译</td><td>rename 当拍不只是改名；它还要确认 ROB、IQ、LQ/SQ、物理寄存器等资源能接住一个顺序前缀。</td></tr>
+      </tbody>
+    </table>
+  </section>
+
+  <section>
+    <h2>Trail B: Issue / FU / Writeback</h2>
+    <table>
+      <tbody>
+        <tr><td>问题</td><td>队列里有 ready 指令，为什么没有发满？</td></tr>
+        <tr><td>先看</td><td><code>FUScheduler.py</code> 的 IQ 分块、IssuePort、FU 类型、读写端口绑定、<code>scheduleToExecDelay</code>。</td></tr>
+        <tr><td>再看</td><td><code>issue_queue.*</code>、<code>inst_queue.*</code>、<code>iew.*</code>、<code>fu_pool.*</code>、<code>FuncUnit.py</code>。</td></tr>
+        <tr><td>硬件翻译</td><td>wakeup/select、读端口、FU 可用性、写回预约、长延迟流水线共同决定 issue，而不是一个 ready bit 决定。</td></tr>
+      </tbody>
+    </table>
+  </section>
+
+  <section>
+    <h2>Trail C: LSQ / Replay / Memory Dependence</h2>
+    <table>
+      <tbody>
+        <tr><td>问题</td><td>load/store 为什么拖慢后端，或者为什么 replay 很多？</td></tr>
+        <tr><td>先看</td><td><code>LQEntries</code>、<code>SQEntries</code>、<code>RARQEntries</code>、<code>RAWQEntries</code>、<code>LoadCompletionWidth</code>、<code>StoreCompletionWidth</code>。</td></tr>
+        <tr><td>再看</td><td><code>lsq.*</code>、<code>lsq_unit.*</code>、<code>mem_dep_unit.*</code>、<code>store_set.*</code>、<code>replay_events.hh</code>。</td></tr>
+        <tr><td>硬件翻译</td><td>load 是投机的，但 LQ/SQ identity 必须早分配；replay 是性能机制，也是正确性收束机制。</td></tr>
+      </tbody>
+    </table>
+  </section>
+
+  <section>
+    <h2>Trail D: Commit / Squash / Recovery</h2>
+    <table>
+      <tbody>
+        <tr><td>问题</td><td>为什么 ROB 满、commit 不满，或者一次 redirect 后损失很多拍？</td></tr>
+        <tr><td>先看</td><td><code>commitWidth</code>、<code>squashWidth</code>、<code>phyregReleaseWidth</code>、<code>iewToFetchDelay</code>、<code>commitToFetchDelay</code>。</td></tr>
+        <tr><td>再看</td><td><code>commit.*</code>、<code>rob.*</code>、<code>fetch.*</code>、<code>iew.*</code>、<code>comm.hh</code>。</td></tr>
+        <tr><td>硬件翻译</td><td>commit 是顺序收束点；squash/recovery 的宽度和延迟会直接变成错路执行的机会成本。</td></tr>
+      </tbody>
+    </table>
+  </section>
+
+  <section>
+    <h2>一条实用规则</h2>
+    <div class="note">
+      <p>每次读 C++ 前先写一句假设：例如“我怀疑 rename 被 SQ 空间卡住”。然后只追能证明或推翻它的字段、队列和统计。没有假设地读 O3，会很快被对象关系淹没。</p>
+    </div>
+  </section>
+</main>
+</body>
+</html>

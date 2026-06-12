@@ -1,0 +1,159 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Lesson 0017 - XS-GEM5 四条阅读线</title>
+  <style>
+    :root{--ink:#20262a;--muted:#66727a;--line:#dbe1e5;--paper:#fbfaf7;--panel:#fff;--accent:#1f6feb;--good:#1b7f4b;--warn:#9a5b13;--bad:#a23b3b;--code:#f3f5f6}
+    *{box-sizing:border-box} body{margin:0;color:var(--ink);background:var(--paper);font:16px/1.66 -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif}
+    main{width:min(1160px,calc(100vw - 36px));margin:38px auto 76px} h1,h2,h3{line-height:1.18;margin:0} h1{font-size:36px;max-width:1020px} h2{font-size:23px;margin-top:42px;padding-top:24px;border-top:1px solid var(--line)} h3{font-size:18px;margin-top:20px}
+    p{margin:10px 0 0}.subtitle{color:var(--muted);max-width:970px;margin-top:10px}.meta{display:flex;flex-wrap:wrap;gap:8px;margin-top:18px}.pill{border:1px solid var(--line);border-radius:999px;padding:4px 10px;color:var(--muted);background:var(--panel);font-size:13px}
+    a{color:var(--accent)} code{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;background:var(--code);border-radius:4px;padding:1px 4px} pre{background:#172026;color:#eef6f8;padding:14px;border-radius:8px;overflow:auto;margin-top:14px;font-size:14px;line-height:1.52}
+    table{width:100%;border-collapse:collapse;margin-top:14px;background:var(--panel);border:1px solid var(--line)} th,td{text-align:left;vertical-align:top;padding:10px 12px;border-bottom:1px solid var(--line)} th{color:var(--muted);font-size:13px} tr:last-child td{border-bottom:0}
+    .callout,.scenario{background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:15px}.callout{border-left:4px solid var(--accent)} details{margin-top:12px;background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:12px 14px}summary{cursor:pointer;font-weight:700}
+    @media print{body{background:#fff}main{width:100%;margin:0}}
+  </style>
+</head>
+<body>
+<main>
+  <header>
+    <h1>Lesson 0017: XS-GEM5 四条阅读线 - 带着硬件问题读代码</h1>
+    <p class="subtitle">第 13 讲只是告诉你先读哪里，现在我们把它升级成可执行的阅读方法。读 O3 模型最怕没有问题地追 call stack。本讲给你四条线：Rename/Direct Placement、Issue/FU/Writeback、LSQ/Replay、Commit/Recovery。每条线都从参数开始，落到 C++，最后回到硬件瓶颈假设。</p>
+    <div class="meta"><span class="pill">预计 80-110 分钟</span><span class="pill">主题：XS-GEM5 code reading / bottleneck tracing</span><span class="pill">难度：实践深水区</span></div>
+  </header>
+
+  <section>
+    <h2>一、读代码之前先写一句假设</h2>
+    <p>不要从 <code>rename.cc</code> 第一行读到最后一行。先写一句你想验证的硬件假设：</p>
+    <pre><code>假设：rename 卡住不是因为 renameWidth 不够，
+而是因为 ROB/LQ/SQ/IQ 中至少一个资源不能接住顺序前缀。</code></pre>
+    <p>有了假设，你才知道该看哪些字段、哪些队列、哪些反压路径、哪些 stats。没有假设地读 GEM5，很容易变成“每个函数都看过，但没有形成模型”。</p>
+    <div class="callout">
+      <p><strong>本讲方法：</strong>配置文件给资源预算，Python SimObject 给参数语义，C++ stage 给周期流动，stats/trace 给验证证据。四层缺一层都容易误判。</p>
+    </div>
+  </section>
+
+  <section>
+    <h2>二、总入口：先把 KMHV3 参数分组</h2>
+    <p>先看 <code>/Users/yanyue/workspace/cursor-test/GEM5/configs/example/kmhv3.py</code>，把参数分成五组。</p>
+    <table>
+      <thead><tr><th>组</th><th>关键参数</th><th>硬件问题</th></tr></thead>
+      <tbody>
+        <tr><td>前端供给</td><td><code>fetchWidth=32</code>、<code>fetchQueueSize=64</code>、BPU 相关 delay。</td><td>后端有没有稳定吃到正确路径指令？</td></tr>
+        <tr><td>入口</td><td><code>decodeWidth=8</code>、<code>renameWidth=8</code>、<code>enableDispatchStage=False</code>。</td><td>direct placement 后，rename 当拍要承担哪些资源检查？</td></tr>
+        <tr><td>窗口</td><td><code>numROBEntries=352</code>、<code>numPhysIntRegs=224</code>、<code>numPhysFloatRegs=256</code>。</td><td>能容纳多少未完成工作，寄存器生命周期能否接住？</td></tr>
+        <tr><td>访存</td><td><code>LQEntries=72</code>、<code>SQEntries=56</code>、RAR/RAW 队列、completion width。</td><td>load/store 投机和重放能力是否配平？</td></tr>
+        <tr><td>收束</td><td><code>commitWidth=8</code>、<code>squashWidth=8</code>、<code>phyregReleaseWidth=8</code>。</td><td>正确路径怎么退休，错路径怎么清理？</td></tr>
+      </tbody>
+    </table>
+  </section>
+
+  <section>
+    <h2>三、Trail A: Rename / Direct Placement</h2>
+    <p><strong>你要回答的问题：</strong>为什么 8-wide rename 不能总是一拍入队 8 条？</p>
+    <table>
+      <thead><tr><th>读法</th><th>文件</th><th>看什么</th></tr></thead>
+      <tbody>
+        <tr><td>资源预算</td><td><code>kmhv3.py</code></td><td><code>renameWidth</code>、ROB、PRF、LQ/SQ、<code>enableDispatchStage=False</code>。</td></tr>
+        <tr><td>参数语义</td><td><code>BaseO3CPU.py</code></td><td><code>renameToROBDelay</code>、dispatch queue 参数为什么仍存在但被关闭。</td></tr>
+        <tr><td>状态结构</td><td><code>free_list.*</code>、<code>rename_map.*</code></td><td>新物理寄存器从哪来，旧物理寄存器何时释放。</td></tr>
+        <tr><td>周期流动</td><td><code>rename.cc</code>、<code>rename.hh</code></td><td>rename 如何处理 stall、squash、serialize、资源不足。</td></tr>
+        <tr><td>顺序边界</td><td><code>rob.*</code>、<code>lsq.*</code></td><td>为什么 ROB 和 LSQ 分配必须保持程序序前缀。</td></tr>
+      </tbody>
+    </table>
+    <p>这一线要不断提醒自己：KMHV3 没有独立 Dispatch stage，但 dispatch action 没消失。ROB/IQ/LSQ 的放置和资源检查前移到 rename/direct-placement 边界，所以 rename 不是“只改寄存器名”。</p>
+    <details><summary>读完 Trail A 应该能说出的句子</summary><p>一拍最多 rename 8 条只是入口上限；实际可前进条数受顺序前缀中第一条资源不足的指令限制。比如第 5 条是 load 且 LQ 空间不足，那么这拍不能让后面第 6-8 条越过它进入 ROB/IQ。</p></details>
+  </section>
+
+  <section>
+    <h2>四、Trail B: Issue / FU / Writeback</h2>
+    <p><strong>你要回答的问题：</strong>指令 ready 了，为什么还是发不满？</p>
+    <table>
+      <thead><tr><th>读法</th><th>文件</th><th>看什么</th></tr></thead>
+      <tbody>
+        <tr><td>资源预算</td><td><code>FUScheduler.py</code></td><td>IQ 分块、<code>IssuePort</code>、FU 类型、读写端口绑定、<code>scheduleToExecDelay</code>。</td></tr>
+        <tr><td>FU 语义</td><td><code>FuncUnit.py</code></td><td><code>opLat</code> 和 <code>pipelined</code> 的区别。</td></tr>
+        <tr><td>队列行为</td><td><code>issue_queue.*</code>、<code>inst_queue.*</code></td><td>wakeup/select、age、ready、port/FU 约束。</td></tr>
+        <tr><td>执行流动</td><td><code>iew.*</code>、<code>fu_pool.*</code></td><td>从 issue 到 execute 到 writeback 的周期路径。</td></tr>
+        <tr><td>数据路径</td><td><code>regfile.*</code>、DataPath 文档</td><td>读端口、写端口、bypass、Reg Cache 如何限制发射。</td></tr>
+      </tbody>
+    </table>
+    <p>特别注意 <code>KMHV3Scheduler</code>：整数 IQ 是多个 16-entry 小队列；load/store 地址和 store data 分开；FP IQ 有多个 bank；<code>vecIQ0</code> 有 5 个 SIMD issue port，但 <code>scheduleToExecDelay=3</code>。这很像真实高性能核：用分块和延迟预算换频率，而不是造一个巨大的一拍全局选择器。</p>
+    <details><summary>读完 Trail B 应该能说出的句子</summary><p>ready 只是必要条件。能否 issue 还取决于该 IQ 的选择端口、目标 FU、操作数读端口、未来写回端口、FU 是否 pipelined、以及从 select 到 execute 之间的时序预算。</p></details>
+  </section>
+
+  <section>
+    <h2>五、Trail C: LSQ / Replay / Memory Dependence</h2>
+    <p><strong>你要回答的问题：</strong>load/store 为什么是后端里最容易让模型复杂起来的部分？</p>
+    <table>
+      <thead><tr><th>读法</th><th>文件</th><th>看什么</th></tr></thead>
+      <tbody>
+        <tr><td>资源预算</td><td><code>kmhv3.py</code></td><td><code>LQEntries=72</code>、<code>SQEntries=56</code>、RAR/RAW、completion width、SBuffer。</td></tr>
+        <tr><td>参数语义</td><td><code>BaseO3CPU.py</code></td><td><code>EnableLdMissReplay</code>、<code>EnablePipeNukeCheck</code>、store set、pipeline stages。</td></tr>
+        <tr><td>LSQ 主体</td><td><code>lsq.*</code>、<code>lsq_unit.*</code></td><td>load/store 如何进入队列、检查依赖、完成、重放。</td></tr>
+        <tr><td>依赖预测</td><td><code>mem_dep_unit.*</code>、<code>store_set.*</code></td><td>什么时候让 load 等，什么时候先发再 replay。</td></tr>
+        <tr><td>重放事件</td><td><code>replay_events.hh</code></td><td>把 replay 当性能机制和正确性机制同时看。</td></tr>
+      </tbody>
+    </table>
+    <p>你前面已经纠正了一个关键误解：load 不是 issue 后才入 LSQ。load/store 在进入乱序后端等待执行前就需要分配 LQ/SQ identity，因为后续 store forwarding、内存序检查、异常、replay 都依赖这个有序身份。</p>
+    <details><summary>读完 Trail C 应该能说出的句子</summary><p>load 可以投机执行，但不能没有身份地执行。LQ/SQ 是乱序访存能保持精确和可恢复的账本；replay 不是失败，而是用硬件预算换投机并行度的一种方式。</p></details>
+  </section>
+
+  <section>
+    <h2>六、Trail D: Commit / Squash / Recovery</h2>
+    <p><strong>你要回答的问题：</strong>为什么 commit 是顺序的，且 recovery width 会变成性能参数？</p>
+    <table>
+      <thead><tr><th>读法</th><th>文件</th><th>看什么</th></tr></thead>
+      <tbody>
+        <tr><td>资源预算</td><td><code>kmhv3.py</code></td><td><code>commitWidth=8</code>、<code>squashWidth=8</code>、<code>phyregReleaseWidth=8</code>、branch delays。</td></tr>
+        <tr><td>ROB 结构</td><td><code>rob.*</code></td><td>按序退休、状态标记、squash/walk。</td></tr>
+        <tr><td>收束逻辑</td><td><code>commit.*</code></td><td>commit 如何处理 head、异常、trap、squash、free old phys reg。</td></tr>
+        <tr><td>跨级通信</td><td><code>comm.hh</code>、<code>fetch.*</code>、<code>iew.*</code></td><td>redirect 如何通知前端和其他 stage。</td></tr>
+        <tr><td>前端代价</td><td>BPU/FTQ 文档</td><td>一次后端 redirect 之后，前端什么时候重新喂对路径指令。</td></tr>
+      </tbody>
+    </table>
+    <p>commit 的顺序性不是保守，而是精确异常、架构状态更新、store 对外可见、旧物理寄存器释放的统一收束点。错路越多、恢复越慢，ROB/PRF/IQ/LSQ 里被浪费的资源越多。</p>
+    <details><summary>读完 Trail D 应该能说出的句子</summary><p>commit width 决定正确路径排水速度，squash width 决定错路径清理速度，redirect latency 决定前端重新供给速度。这三者共同构成分支错误和异常的真实成本。</p></details>
+  </section>
+
+  <section>
+    <h2>七、把参数读成硬件，不要读成魔法数字</h2>
+    <p>下面是一个参数翻译模板。每看到一个参数，都按这四列写笔记。</p>
+    <table>
+      <thead><tr><th>参数</th><th>资源类型</th><th>增大会改善什么</th><th>增大会伤害什么</th></tr></thead>
+      <tbody>
+        <tr><td><code>numROBEntries</code></td><td>容量</td><td>覆盖长延迟，容纳更多 in-flight work。</td><td>面积、功耗、flush/walk 成本、状态位数量。</td></tr>
+        <tr><td><code>renameWidth</code></td><td>入口带宽</td><td>正确路径供给足时更快填窗口。</td><td>资源检查复杂度、前端/后端背压压力。</td></tr>
+        <tr><td><code>LQEntries/SQEntries</code></td><td>有序访存账本</td><td>更多 MLP 和 store/load 交叠。</td><td>比较逻辑、转发、replay、面积。</td></tr>
+        <tr><td><code>scheduleToExecDelay</code></td><td>时序预算</td><td>给 select、读数、传输更多时间。</td><td>依赖链延迟和 mis-speculation 窗口。</td></tr>
+        <tr><td><code>opLat</code></td><td>结果延迟</td><td>更真实地建模慢操作。</td><td>依赖链更长，需要更多窗口隐藏。</td></tr>
+        <tr><td><code>pipelined</code></td><td>吞吐形态</td><td>fully pipelined 可每拍接新操作。</td><td>硬件面积和功耗，非流水则可能堵 FU。</td></tr>
+      </tbody>
+    </table>
+  </section>
+
+  <section>
+    <h2>八、三个实战练习</h2>
+    <div class="scenario">
+      <p><strong>练习 1：</strong>你看到 stats 里 rename stall 很多。写出你的前三个假设。</p>
+      <details><summary>参考思路</summary><p>一是 free list/物理寄存器不足，二是 ROB 空间不足，三是 LSQ/IQ 某类资源不足导致顺序前缀不能前进。不要第一反应就改 <code>renameWidth</code>，那只是入口上限。</p></details>
+    </div>
+    <div class="scenario" style="margin-top:12px;">
+      <p><strong>练习 2：</strong>你看到 FP 队列 ready 很多但 issue 不满。优先读哪里？</p>
+      <details><summary>参考思路</summary><p>先读 <code>FUScheduler.py</code> 中 FP IQ/FU/读口绑定，再读 <code>FuncUnit.py</code> 的 latency/pipelined，之后看 <code>issue_queue.*</code> 和 <code>iew.*</code>。目标是分清 ready、selected、issued、executed、written back 哪一步掉了。</p></details>
+    </div>
+    <div class="scenario" style="margin-top:12px;">
+      <p><strong>练习 3：</strong>你看到 ROB 经常很满，但 commit IPC 偶尔能到 8，大多数时候低。怎么判断是前端、执行、访存还是 commit 问题？</p>
+      <details><summary>参考思路</summary><p>先看 ROB head 附近卡什么：未完成长延迟、load miss/replay、异常/redirect、store commit，还是前端错路造成窗口无效。ROB 满只是症状，不是根因。commit 偶尔到 8 说明排水口峰值存在，持续低通常是 head-of-ROB 被某类事件卡住。</p></details>
+    </div>
+  </section>
+
+  <section>
+    <h2>九、本讲总账</h2>
+    <p>XS-GEM5 代码不是要一次性读完，而是要按硬件问题切开。以后你看到瓶颈，先写假设，再沿四条阅读线之一下钻：入口卡看 Rename/Direct Placement，ready 发不动看 Issue/FU/Writeback，访存拖尾看 LSQ/Replay，错路和退休慢看 Commit/Recovery。</p>
+    <p>对照速查：<a href="../reference/0017-xs-gem5-reading-trails.html">XS-GEM5 四条代码阅读线</a>。如果你之后愿意，我们可以拿一个具体 stats 或一个具体参数改动，按这四条线做一次真实 code walk。</p>
+  </section>
+</main>
+</body>
+</html>
