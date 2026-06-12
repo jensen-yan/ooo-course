@@ -1,0 +1,304 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Lesson 0003 - 删除 Dispatch 级后的 Direct Placement</title>
+  <style>
+    :root {
+      --ink:#20262a; --muted:#66727a; --line:#dbe1e5; --paper:#fbfaf7; --panel:#fff;
+      --accent:#1f6feb; --good:#1b7f4b; --warn:#9a5b13; --bad:#a23b3b; --code:#f3f5f6;
+    }
+    * { box-sizing:border-box; }
+    html { scroll-behavior:smooth; }
+    body { margin:0; color:var(--ink); background:var(--paper); font:16px/1.65 -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif; }
+    main { width:min(1100px, calc(100vw - 36px)); margin:38px auto 72px; }
+    h1,h2,h3 { line-height:1.18; margin:0; letter-spacing:0; }
+    h1 { font-size:36px; max-width:900px; }
+    h2 { font-size:23px; margin-top:40px; padding-top:24px; border-top:1px solid var(--line); }
+    h3 { font-size:17px; margin-top:18px; }
+    p { margin:10px 0 0; }
+    a { color:var(--accent); text-decoration-thickness:1px; text-underline-offset:3px; }
+    code { font-family:ui-monospace,SFMono-Regular,Menlo,monospace; font-size:.92em; background:var(--code); border-radius:4px; padding:1px 4px; }
+    pre { background:#172026; color:#eef6f8; padding:14px; border-radius:8px; overflow:auto; margin-top:14px; font-size:14px; line-height:1.5; }
+    .subtitle { color:var(--muted); max-width:860px; margin-top:10px; }
+    .meta { display:flex; flex-wrap:wrap; gap:8px; margin-top:18px; }
+    .pill { border:1px solid var(--line); border-radius:999px; padding:4px 10px; color:var(--muted); background:var(--panel); font-size:13px; }
+    .box,.quiz,.callout,.scenario { background:var(--panel); border:1px solid var(--line); border-radius:8px; padding:15px; }
+    .callout { border-left:4px solid var(--accent); }
+    .two { display:grid; grid-template-columns:1fr 1fr; gap:14px; margin-top:16px; }
+    .three { display:grid; grid-template-columns:repeat(3,1fr); gap:14px; margin-top:16px; }
+    table { width:100%; border-collapse:collapse; margin-top:14px; background:var(--panel); border:1px solid var(--line); }
+    th,td { text-align:left; vertical-align:top; padding:10px 12px; border-bottom:1px solid var(--line); }
+    th { color:var(--muted); font-size:13px; }
+    tr:last-child td { border-bottom:0; }
+    .rail { display:grid; grid-template-columns:repeat(5,1fr); gap:8px; margin-top:18px; }
+    .stage { min-height:130px; background:var(--panel); border:1px solid var(--line); border-radius:8px; padding:12px; }
+    .stage b { display:block; }
+    .stage small { display:block; color:var(--muted); line-height:1.38; margin-top:6px; }
+    .gone { border-top:4px solid var(--bad); }
+    .hot { border-top:4px solid var(--warn); }
+    .ok { border-top:4px solid var(--good); }
+    label { display:block; margin-top:10px; }
+    textarea,input,select {
+      width:100%; margin-top:8px; border:1px solid var(--line); border-radius:6px; padding:10px 11px;
+      font:inherit; background:white;
+    }
+    textarea { min-height:86px; resize:vertical; }
+    button { margin-top:10px; border:1px solid var(--ink); border-radius:6px; background:var(--ink); color:white; padding:9px 12px; font:inherit; cursor:pointer; }
+    .feedback { min-height:28px; margin-top:8px; color:var(--muted); }
+    .feedback.good { color:var(--good); }
+    .feedback.bad { color:var(--bad); }
+    details { margin-top:12px; background:var(--panel); border:1px solid var(--line); border-radius:8px; padding:12px 14px; }
+    summary { cursor:pointer; font-weight:700; }
+    .foot { color:var(--muted); font-size:14px; margin-top:20px; }
+    @media print {
+      body { background:#fff; } main { margin:0; width:100%; } a { color:inherit; text-decoration:none; }
+      button,input,textarea,select { display:none; } .box,.quiz,.callout,table,.stage,.scenario,details { break-inside:avoid; }
+    }
+    @media (max-width:920px) { .two,.three,.rail { grid-template-columns:1fr; } }
+  </style>
+</head>
+<body>
+<main>
+  <header>
+    <h1>Lesson 0003: 删除独立 Dispatch 级后，后端如何仍然把 8 条 uop 放进正确的等待区</h1>
+    <p class="subtitle">这节会更硬一点。目标不是记“KMHV3 没有 Dispatch”，而是能推理：少一级流水为什么减少 flush penalty，复杂度搬到 Rename-to-IQ 路径后，硬件怎样用近似、分组、前缀接受和预计算来保频率。</p>
+    <div class="meta">
+      <span class="pill">预计 25-35 分钟</span>
+      <span class="pill">主题：direct placement / scheduler readiness</span>
+      <span class="pill">难度：中高</span>
+    </div>
+  </header>
+
+  <section>
+    <h2>一、先把问题从“有没有 Dispatch”改写成四个约束</h2>
+    <p>KMHV3 删除的是独立 Dispatch 流水级和 dispatchQueue，不是删除分派动作。更精确地说，机器仍要在 Rename 后回答四个问题：</p>
+    <table>
+      <thead><tr><th>问题</th><th>如果答错会怎样</th><th>为什么难</th></tr></thead>
+      <tbody>
+        <tr><td>这拍最多接收程序序前几条 uop？</td><td>接收了没资源的 uop，状态不可恢复；跳过年老 uop 接收年轻 uop，破坏顺序边界。</td><td>要同时看 ROB、LSQ、IQ、物理寄存器、特殊指令序列化。</td></tr>
+        <tr><td>每条 uop 应该进哪一个 IQ？</td><td>进错队列会找不到 FU、读口或写口；进偏了会导致局部拥塞。</td><td>8 条 uop 对十几组 IQ/FU 做全局最优匹配太慢。</td></tr>
+        <tr><td>什么时候反压 Rename？</td><td>晚停会溢出；早停会浪费带宽。</td><td>精确计算“刚好能接住”往往是关键路径灾难。</td></tr>
+        <tr><td>被 redirect/flush 时如何快速杀掉错误路径？</td><td>错路多活一拍，就多一拍 penalty 和更多无效状态要清。</td><td>少一级流水后，取消路径短了，但前向路径更紧。</td></tr>
+      </tbody>
+    </table>
+    <div class="callout">
+      <p><strong>核心张力：</strong>删除 Dispatch 级把 latency 省下来了，但没有免费午餐。原来一拍能慢慢做的入队、均衡、容量判断，现在要么前移，要么近似，要么分层，要么保守。</p>
+    </div>
+  </section>
+
+  <section>
+    <h2>二、两种设计的流水形状</h2>
+    <div class="rail">
+      <div class="stage ok"><b>Decode</b><small>给出 uop 类型、FU 类型、源/目的寄存器、是否 load/store/branch。</small></div>
+      <div class="stage hot"><b>Rename</b><small>分配物理寄存器、ROB identity，并越来越多地承担 placement 前置信息。</small></div>
+      <div class="stage gone"><b>Dispatch stage</b><small>旧思路：中间缓冲和二次分发。KMHV3 删除独立 stage。</small></div>
+      <div class="stage hot"><b>IQ enqueue</b><small>直接进入分布式 IQ 或被资源检查挡住。</small></div>
+      <div class="stage ok"><b>Issue</b><small>ready 后乱序出队，进入读寄存器和执行。</small></div>
+    </div>
+    <p>删除中间一级的直接效果是减少一个 pipeline bubble 的机会。对分支错预测、异常、load violation 这类 redirect 来说，独立 stage 越多，错误路径在后端多停留的周期越多，前端恢复也更晚看到干净状态。你可以把它想成：每多一级“还没真正乱序、但已经占住后端状态”的管道，就多一层要 flush 的影子。</p>
+    <details>
+      <summary>为什么这不是简单地把一拍组合逻辑塞到前一拍？</summary>
+      <p>如果只是把 dispatchQueue 里的所有精确负载均衡、容量检查、端口判断全塞进 Rename 当拍，很可能降频。高性能设计通常会把 correctness-critical 和 policy-critical 分开：正确性检查必须可靠，策略可以近似；必须当拍知道的东西少算，可以提前知道的东西前移。</p>
+    </details>
+  </section>
+
+  <section>
+    <h2>三、正确性和策略要分层</h2>
+    <p>做 direct placement 时，最重要的工程心法是：不要把“必须正确”的事情和“尽量更好”的事情搅成一条巨大的组合路径。</p>
+    <table>
+      <thead><tr><th>层级</th><th>必须保证什么</th><th>可以近似什么</th><th>例子</th></tr></thead>
+      <tbody>
+        <tr><td>正确性层</td><td>资源不溢出；程序序前缀推进；uop 进支持其 FU/读写口的 IQ。</td><td>不能近似到错误。</td><td>ROB 剩余项不足时停；load 没 LQ 项时停；store 没 SQ 项时停。</td></tr>
+        <tr><td>吞吐层</td><td>尽量每拍接近 8 条。</td><td>可以保守。</td><td>某些边界情况早停 1 条，换来短路径和高频。</td></tr>
+        <tr><td>均衡层</td><td>避免长期把同类 uop 塞进同一个 IQ。</td><td>不必全局最优。</td><td>轮询指针、least-loaded 近似、按出口类型分桶。</td></tr>
+        <tr><td>物理层</td><td>避免跨半个核的全连接广播/比较。</td><td>限制可选范围。</td><td>整数、访存、FP/vector 分布式 scheduler；局部 wakeup network。</td></tr>
+      </tbody>
+    </table>
+  </section>
+
+  <section>
+    <h2>四、一个 8-wide direct placement 的抽象算法</h2>
+    <p>下面不是说 KMHV3 RTL 一定逐字这样写，而是一种时序友好的思考模板。你读专利、RTL 或 GEM5 模型时，可以用它定位“这段逻辑属于哪一层”。</p>
+    <pre><code>inputs:
+  uops[0..7]             // rename 后的程序序 uop
+  rob_free               // ROB 可用项
+  lq_free, sq_free       // LSQ 可用项
+  iq_free[class][bank]   // 各类 IQ 可用项，可能是近似/延迟一拍
+  rr_ptr[class]          // 轮询或偏置指针
+  fu_mask[uop]           // 该 uop 可去哪些 IQ / 出口
+
+step A: 为每条 uop 做资源需求向量
+  need_rob = 1
+  need_lq  = is_load
+  need_sq  = is_store_addr_or_data
+  class    = int / mem_ld / mem_sta / mem_std / fp / vec
+
+step B: 找程序序可接受前缀
+  accept_n = min(
+    first_serializing_barrier,
+    rob_prefix_capacity,
+    lq_sq_prefix_capacity,
+    iq_prefix_capacity
+  )
+
+step C: 对前 accept_n 条做本类 IQ 选择
+  candidates = fu_mask[uop] & has_space[class] & not_over_local_bw
+  chosen_iq  = cheap_balance(candidates, rr_ptr, local_count)
+
+step D: 写入 ROB/LSQ/IQ 或产生反压
+  if any correctness check fails: stall at first failing uop
+  else enqueue accepted prefix and update local predicted occupancy</code></pre>
+    <p>注意两个词：<strong>prefix</strong> 和 <strong>cheap_balance</strong>。前缀推进保护顺序边界；廉价均衡保护频率。很多初学设计会本能地追求“每条都选全局最优 IQ”，这通常是错方向：你会得到漂亮的算法和糟糕的时序。</p>
+  </section>
+
+  <section>
+    <h2>五、为什么“前缀接受”很重要</h2>
+    <p>假设一拍来了 8 条 uop：</p>
+    <pre><code>0: int alu
+1: load
+2: int branch
+3: store address
+4: fp add
+5: load
+6: vector
+7: int mul</code></pre>
+    <p>如果第 1 条 load 因 LQ 满不能接收，你不能跳过它去接收第 2-7 条。因为 Rename 后面的状态通常要维持程序序身份：ROB 分配、异常顺序、redirect 年龄、调试 robidx、提交释放旧物理寄存器都依赖这个边界。</p>
+    <div class="callout">
+      <p><strong>经验规则：</strong>后端可以乱序执行，但很多入口状态仍要按程序序“前缀推进”。乱序的自由是在 IQ 之后释放出来的，不是在 Rename/入队边界随便打洞。</p>
+    </div>
+  </section>
+
+  <section>
+    <h2>六、KMHV3 这个设计点为什么有意思</h2>
+    <p>本地 XS-GEM5 的 <a href="file:///Users/yanyue/workspace/cursor-test/GEM5/configs/example/kmhv3.py"><code>kmhv3.py</code></a> 给了一个很清晰的设计轮廓：</p>
+    <table>
+      <thead><tr><th>参数</th><th>本地 KMHV3 配置</th><th>概念含义</th></tr></thead>
+      <tbody>
+        <tr><td>Decode / Rename</td><td><code>decodeWidth = 8</code>, <code>renameWidth = 8</code></td><td>前半后端每拍试图推进 8 条 uop；入口压力很高。</td></tr>
+        <tr><td>Dispatch stage</td><td><code>enableDispatchStage = False</code></td><td>删除独立 dispatchQueue/stage，降低 latency 和 flush penalty。</td></tr>
+        <tr><td>ROB</td><td><code>numROBEntries = 352</code>, <code>commitWidth = 8</code>, <code>squashWidth = 8</code></td><td>大窗口和宽提交；恢复/释放带宽也要跟上。</td></tr>
+        <tr><td>Scheduler</td><td><code>KMHV3Scheduler()</code></td><td>分布式 IQ：整数、load、store-address、store-data、FP、vector 分开组织。</td></tr>
+        <tr><td>RF arbitration</td><td>配置里显式调整/关闭部分 regfile arbitration knob</td><td>读写口和 RF bank 是真实瓶颈，不只是模型装饰。</td></tr>
+      </tbody>
+    </table>
+    <p>这个点很像现代高性能核的典型取舍：入口很宽、窗口很大、IQ 分布式，但又必须把每个“全局选择”问题拆成局部、近似、可布线的问题。</p>
+  </section>
+
+  <section>
+    <h2>七、删除 dispatchQueue 的收益和风险</h2>
+    <div class="two">
+      <div class="box">
+        <h3>收益</h3>
+        <p><strong>少一拍 latency：</strong>从 Rename 到 IQ 更短，branch/exception/load violation 之后少一拍错误路径残留。</p>
+        <p><strong>少面积功耗：</strong>dispatchQueue 不是免费 FIFO，它要存 uop 元数据、valid、类型、可能还有 ready/redirect 相关状态。</p>
+        <p><strong>少一个调试状态层：</strong>robidx/uop 在后端生命周期中少经过一个中间缓冲，错路清理更直接。</p>
+      </div>
+      <div class="box">
+        <h3>风险</h3>
+        <p><strong>Rename 路径变热：</strong>资源检查和 IQ 选择如果太精确，会吃掉时序余量。</p>
+        <p><strong>突发吸收能力变弱：</strong>中间缓冲没了，下游瞬时拥塞更容易直接反压入口。</p>
+        <p><strong>策略要更保守：</strong>为了频率，负载均衡可能不如有独立 stage 时那么精细。</p>
+      </div>
+    </div>
+  </section>
+
+  <section>
+    <h2>八、设计练习：你来当这一拍的后端</h2>
+    <div class="scenario">
+      <p><strong>场景：</strong>一拍来了 8 条 uop：<code>int, load, load, branch, store_addr, store_data, fp, int_mul</code>。ROB 还剩 8 项；LQ 只剩 1 项；SQ 还剩 4 项；整数 IQ 有空间；FP IQ 有空间。</p>
+      <label for="q1">问题 1：如果必须保持程序序前缀推进，这拍最多接收几条？为什么？</label>
+      <input id="q1" autocomplete="off" placeholder="输入数字和理由">
+      <button type="button" onclick="checkQ1()">检查</button>
+      <div id="q1-fb" class="feedback"></div>
+    </div>
+    <div class="scenario" style="margin-top:12px;">
+      <p><strong>场景：</strong>整数 ALU uop 可以进 <code>intIQ0/1/2/3/4/5</code> 中多个队列，但不同 IQ 对应的 FU 和读口不同。</p>
+      <label for="q2">问题 2：为什么不应该对 8 条 uop 和所有 IQ 做全局最优匹配？</label>
+      <textarea id="q2" placeholder="写 1-3 句"></textarea>
+      <button type="button" onclick="checkQ2()">检查</button>
+      <div id="q2-fb" class="feedback"></div>
+    </div>
+    <div class="scenario" style="margin-top:12px;">
+      <p><strong>场景：</strong>你要减少 flush penalty，但发现 direct placement 让 Rename critical path 变长。</p>
+      <label for="q3">问题 3：列两个不改变正确性的降时序办法。</label>
+      <textarea id="q3" placeholder="例如：把什么前移、把什么近似、把什么分组"></textarea>
+      <button type="button" onclick="checkQ3()">检查</button>
+      <div id="q3-fb" class="feedback"></div>
+    </div>
+  </section>
+
+  <section>
+    <h2>九、一个更高级的判断：buffer 到底是不是坏东西</h2>
+    <p>不要把“删除 dispatchQueue”理解为“buffer 都不好”。Buffer 是面积换弹性、换时序、换突发吸收能力。它的问题是：如果这个 buffer 位于 redirect-sensitive 的主流水线上，它会增加错路指令停留时间，也可能把一个本来可以直接进入 IQ 的 uop 多耽误一拍。</p>
+    <table>
+      <thead><tr><th>buffer 位置</th><th>可能收益</th><th>可能代价</th><th>适合什么时候保留</th></tr></thead>
+      <tbody>
+        <tr><td>主前向流水中间</td><td>切断时序，吸收突发。</td><td>增加 latency 和 flush penalty。</td><td>没有它无法收敛频率，或下游频繁短时背压。</td></tr>
+        <tr><td>局部队列入口</td><td>只服务某类 IQ，局部化布线。</td><td>仍有局部面积和取消逻辑。</td><td>某个 IQ/FU cluster 特别容易突发。</td></tr>
+        <tr><td>旁路/重放队列</td><td>处理 load miss、violation、uncertain latency。</td><td>控制复杂度上升。</td><td>主流水不该为罕见慢事件付全局代价。</td></tr>
+      </tbody>
+    </table>
+    <p>优秀的后端不是“无缓冲”，而是把缓冲放在对频率、面积、flush penalty 总账最合适的位置。</p>
+  </section>
+
+  <section>
+    <h2>十、读资料时的 checklist</h2>
+    <div class="three">
+      <div class="box">
+        <h3>先看入口</h3>
+        <p>decode/rename 宽度是多少？ROB/LSQ/物理寄存器是否足够支撑这个入口？有没有独立 dispatch stage？</p>
+      </div>
+      <div class="box">
+        <h3>再看队列</h3>
+        <p>IQ 是集中式还是分布式？同类 uop 有多少候选队列？选择策略是公平、最老、最空，还是近似组合？</p>
+      </div>
+      <div class="box">
+        <h3>最后看恢复</h3>
+        <p>branch/load/exception redirect 到 fetch/rename/ROB 的延迟是多少？错误路径状态在哪些地方要被杀掉？</p>
+      </div>
+    </div>
+  </section>
+
+  <section>
+    <h2>课后阅读</h2>
+    <p>主读：<a href="https://docs.xiangshan.cc/projects/design/zh-cn/kunminghu-v3/backend/Schedule_And_Issue/Scheduler/">香山 Kunminghu V3 Scheduler 文档</a>，重点看它如何把整数、浮点、向量、访存分为不同 scheduler。对照速查：<a href="../reference/0003-direct-placement-tradeoffs.html">Direct Placement Tradeoffs</a>。代码只需要扫配置，不必深入实现：<a href="file:///Users/yanyue/workspace/cursor-test/GEM5/configs/example/kmhv3.py"><code>kmhv3.py</code></a> 和 <a href="file:///Users/yanyue/workspace/cursor-test/GEM5/configs/common/FUScheduler.py"><code>FUScheduler.py</code></a>。</p>
+    <p class="foot">下一节建议讲 IssueQueue 的 wakeup/select：为什么 ready bit、年龄矩阵、推测唤醒和写回端口冲突，会成为乱序后端最紧的几条路径之一。</p>
+  </section>
+</main>
+<script>
+  function norm(s) { return s.toLowerCase().replace(/\s+/g, ' ').trim(); }
+  function checkQ1() {
+    const got = norm(document.getElementById('q1').value);
+    const fb = document.getElementById('q1-fb');
+    const ok = got.includes('2') && (got.includes('lq') || got.includes('load') || got.includes('前缀') || got.includes('第二'));
+    fb.className = ok ? 'feedback good' : 'feedback bad';
+    fb.textContent = ok ? '对。第 0 条 int 和第 1 条 load 可接收；第 2 条 load 因 LQ 不足阻塞，后面不能跳过。' : '再看前缀：第一条 load 会用掉唯一 LQ 项，第二条 load 是第 2 号 uop，会挡住后面所有年轻 uop。';
+  }
+  function checkQ2() {
+    const got = norm(document.getElementById('q2').value);
+    const fb = document.getElementById('q2-fb');
+    const timing = got.includes('时序') || got.includes('critical') || got.includes('频率') || got.includes('路径') || got.includes('慢');
+    const complexity = got.includes('全局') || got.includes('比较') || got.includes('匹配') || got.includes('排序') || got.includes('组合');
+    const ok = timing && complexity;
+    fb.className = ok ? 'feedback good' : 'feedback bad';
+    fb.textContent = ok ? '对。全局最优通常意味着大量比较/匹配/排序，容易变成频率墙。' : '答案要击中两个点：全局匹配组合复杂度高，并且会拉长关键路径/降低频率。';
+  }
+  function checkQ3() {
+    const got = norm(document.getElementById('q3').value);
+    const hits = [
+      got.includes('前移') || got.includes('提前') || got.includes('precompute'),
+      got.includes('近似') || got.includes('保守') || got.includes('水位') || got.includes('threshold'),
+      got.includes('分组') || got.includes('分类') || got.includes('cluster') || got.includes('局部'),
+      got.includes('round') || got.includes('轮询') || got.includes('mask') || got.includes('one-hot'),
+      got.includes('前缀') || got.includes('prefix')
+    ].filter(Boolean).length;
+    const fb = document.getElementById('q3-fb');
+    const ok = hits >= 2;
+    fb.className = ok ? 'feedback good' : 'feedback bad';
+    fb.textContent = ok ? '对。你在把策略复杂度从关键路径上拿掉，而不是牺牲正确性。' : '至少给两个方向：前移预计算、分组局部化、保守水位、round-robin/mask、前缀接受。';
+  }
+</script>
+</body>
+</html>

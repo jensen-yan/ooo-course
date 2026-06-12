@@ -1,0 +1,14 @@
+# Notes
+
+- User prefers Chinese by default.
+- Teaching focus: core concepts, key design tradeoffs, and how high performance is achieved under timing/area constraints.
+- Treat "midcore" as a working term for a middle design point on the performance-area-power curve: wider and more speculative than an in-order or tiny efficiency core, but less extreme than a flagship commercial performance core. Revisit this definition if the user means a specific XiangShan or commercial-core taxonomy.
+- Prefer lessons that map concept -> XiangShan doc -> XS-GEM5 source path -> design tradeoff.
+- Do not overwhelm with every module at once. Start with the instruction lifecycle and the bottleneck model, then zoom into Rename, direct placement / dispatch action, IssueQueue, DataPath, LSQ, Redirect, and Commit one at a time.
+- User has read the first lesson/reference material and wants to keep focusing on concepts before diving into GEM5 code details.
+- Important correction from user: current KMHV3 has removed the dedicated Dispatch stage / dispatchQueue. Keep "dispatch" as a conceptual action only: allocating/enqueuing work into ROB/LSQ/IQ still exists, but it should not be taught as an independent KMHV3 pipeline stage.
+- User says the initial lessons are fairly easy. Increase density: include more design scenarios, bottleneck reasoning, and timing/area tradeoff exercises while still staying concept-first.
+- User learned that ROB/LSQ allocation must happen before issue: loads/stores need ordered LQ/SQ identities when they enter the backend waiting structures, not after they are selected for execution.
+- User completed the IssueQueue wakeup/select lesson and found it valuable. Continue at similar or slightly higher density.
+- User continued to Lesson 0006 after DataPath. Keep exercises challenging enough to connect performance knobs together, not just define module names.
+- Lesson 0007 should preserve the user's correction: current KMHV3 has no independent Dispatch stage, so LSQ allocation should be taught as direct-placement / rename-boundary allocation even when upstream docs use "Dispatch" terminology.

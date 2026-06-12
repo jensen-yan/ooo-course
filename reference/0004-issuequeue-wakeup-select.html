@@ -1,0 +1,77 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>IssueQueue Wakeup/Select Reference</title>
+  <style>
+    :root { --ink:#20262a; --muted:#66727a; --line:#dbe1e5; --paper:#fbfaf7; --panel:#fff; --accent:#1f6feb; --code:#f3f5f6; --hot:#9a5b13; --good:#1b7f4b; --bad:#a23b3b; }
+    * { box-sizing:border-box; }
+    body { margin:0; background:var(--paper); color:var(--ink); font:16px/1.6 -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif; }
+    main { width:min(1080px, calc(100vw - 36px)); margin:40px auto 64px; }
+    h1,h2,h3 { line-height:1.18; margin:0; letter-spacing:0; }
+    h1 { font-size:34px; max-width:900px; }
+    h2 { font-size:22px; margin-top:34px; padding-top:22px; border-top:1px solid var(--line); }
+    p { margin:10px 0 0; }
+    code { font-family:ui-monospace,SFMono-Regular,Menlo,monospace; font-size:.92em; background:var(--code); border-radius:4px; padding:1px 4px; }
+    a { color:var(--accent); text-decoration-thickness:1px; text-underline-offset:3px; }
+    .subtitle { color:var(--muted); max-width:850px; margin-top:10px; }
+    table { width:100%; border-collapse:collapse; margin-top:14px; background:var(--panel); border:1px solid var(--line); }
+    th,td { text-align:left; vertical-align:top; padding:10px 12px; border-bottom:1px solid var(--line); }
+    th { color:var(--muted); font-size:13px; }
+    tr:last-child td { border-bottom:0; }
+    .grid { display:grid; grid-template-columns:repeat(4,1fr); gap:10px; margin-top:16px; }
+    .box { background:var(--panel); border:1px solid var(--line); border-radius:8px; padding:14px; min-height:126px; }
+    .box b { display:block; }
+    .hot { border-top:4px solid var(--hot); }
+    .good { border-top:4px solid var(--good); }
+    .bad { border-top:4px solid var(--bad); }
+    @media print { body{background:#fff;} main{width:100%; margin:0;} a{color:inherit; text-decoration:none;} table,.box{break-inside:avoid;} }
+    @media (max-width:900px) { .grid { grid-template-columns:1fr; } }
+  </style>
+</head>
+<body>
+<main>
+  <header>
+    <h1>IssueQueue Wakeup/Select 速查</h1>
+    <p class="subtitle">IssueQueue 是乱序开始的地方：它保存已入队但未执行的 uop，监听唤醒，维护年龄，从 ready 集合里选择合适 uop 发往 DataPath/EXU。</p>
+  </header>
+
+  <section>
+    <h2>一拍里 IQ 关心什么</h2>
+    <div class="grid">
+      <div class="box good"><b>enqueue</b><p>写入新 uop，初始化源操作数 ready 状态、FU 类型、ROB/LSQ identity。</p></div>
+      <div class="box hot"><b>wakeup</b><p>监听生产者 tag 或推测唤醒，把源操作数 ready bit 置位。</p></div>
+      <div class="box hot"><b>select</b><p>在 ready 且 FU/端口可用的 entry 中挑 oldest。</p></div>
+      <div class="box bad"><b>conflict guard</b><p>避免 EXU 写回口、寄存器堆写口、FU busy 等未来冲突。</p></div>
+    </div>
+  </section>
+
+  <section>
+    <h2>为什么这是热路径</h2>
+    <table>
+      <thead><tr><th>压力源</th><th>规模因子</th><th>常见缓解</th></tr></thead>
+      <tbody>
+        <tr><td>Tag compare wakeup</td><td>IQ entries × source operands × wakeup ports</td><td>分布式 IQ、减少广播范围、推测唤醒分组、复制寄存器。</td></tr>
+        <tr><td>Oldest-ready select</td><td>entries × issue ports × FU masks</td><td>Age matrix / AgeDetector、分 entry class 并行选、两级选择。</td></tr>
+        <tr><td>Writeback conflict prediction</td><td>issue ports × FU latencies × writeback ports</td><td>FuBusyTable、WbFuBusyTable、选择前提前屏蔽。</td></tr>
+        <tr><td>Entry movement</td><td>enq/simple/complex entry classes</td><td>限制移动规则，用严格类间年龄关系降低选择复杂度。</td></tr>
+      </tbody>
+    </table>
+  </section>
+
+  <section>
+    <h2>判断模板</h2>
+    <table>
+      <thead><tr><th>看到一个 IQ 设计时先问</th><th>为什么</th></tr></thead>
+      <tbody>
+        <tr><td>它是集中式还是分布式？</td><td>决定 wakeup/select 的广播范围和 FU 竞争范围。</td></tr>
+        <tr><td>一个 IQ 有几个入队口和出队口？</td><td>入队口影响 direct placement 吞吐，出队口影响 select 和写回冲突。</td></tr>
+        <tr><td>年龄信息是比较出来还是维护出来？</td><td>每拍比较所有年龄通常太慢，年龄矩阵是面积换时序。</td></tr>
+        <tr><td>唤醒是写回唤醒还是推测唤醒？</td><td>推测唤醒提升性能，但需要取消、重放和冲突防护。</td></tr>
+      </tbody>
+    </table>
+  </section>
+</main>
+</body>
+</html>

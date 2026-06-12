@@ -1,0 +1,267 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Lesson 0006 - ROB、Commit 与 Redirect</title>
+  <style>
+    :root {
+      --ink:#20262a; --muted:#66727a; --line:#dbe1e5; --paper:#fbfaf7; --panel:#fff;
+      --accent:#1f6feb; --good:#1b7f4b; --warn:#9a5b13; --bad:#a23b3b; --code:#f3f5f6;
+    }
+    * { box-sizing:border-box; }
+    body { margin:0; color:var(--ink); background:var(--paper); font:16px/1.65 -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif; }
+    main { width:min(1120px, calc(100vw - 36px)); margin:38px auto 72px; }
+    h1,h2,h3 { line-height:1.18; margin:0; letter-spacing:0; }
+    h1 { font-size:36px; max-width:980px; }
+    h2 { font-size:23px; margin-top:40px; padding-top:24px; border-top:1px solid var(--line); }
+    h3 { font-size:17px; margin-top:18px; }
+    p { margin:10px 0 0; }
+    a { color:var(--accent); text-decoration-thickness:1px; text-underline-offset:3px; }
+    code { font-family:ui-monospace,SFMono-Regular,Menlo,monospace; font-size:.92em; background:var(--code); border-radius:4px; padding:1px 4px; }
+    pre { background:#172026; color:#eef6f8; padding:14px; border-radius:8px; overflow:auto; margin-top:14px; font-size:14px; line-height:1.5; }
+    .subtitle { color:var(--muted); max-width:900px; margin-top:10px; }
+    .meta { display:flex; flex-wrap:wrap; gap:8px; margin-top:18px; }
+    .pill { border:1px solid var(--line); border-radius:999px; padding:4px 10px; color:var(--muted); background:var(--panel); font-size:13px; }
+    .box,.quiz,.callout,.scenario { background:var(--panel); border:1px solid var(--line); border-radius:8px; padding:15px; }
+    .callout { border-left:4px solid var(--accent); }
+    .two { display:grid; grid-template-columns:1fr 1fr; gap:14px; margin-top:16px; }
+    .three { display:grid; grid-template-columns:repeat(3,1fr); gap:14px; margin-top:16px; }
+    .four { display:grid; grid-template-columns:repeat(4,1fr); gap:10px; margin-top:16px; }
+    table { width:100%; border-collapse:collapse; margin-top:14px; background:var(--panel); border:1px solid var(--line); }
+    th,td { text-align:left; vertical-align:top; padding:10px 12px; border-bottom:1px solid var(--line); }
+    th { color:var(--muted); font-size:13px; }
+    tr:last-child td { border-bottom:0; }
+    .stage { min-height:148px; background:var(--panel); border:1px solid var(--line); border-radius:8px; padding:12px; }
+    .stage b { display:block; }
+    .stage small { display:block; color:var(--muted); line-height:1.38; margin-top:6px; }
+    .ok { border-top:4px solid var(--good); }
+    .hot { border-top:4px solid var(--warn); }
+    .bad { border-top:4px solid var(--bad); }
+    label { display:block; margin-top:10px; }
+    textarea,input { width:100%; margin-top:8px; border:1px solid var(--line); border-radius:6px; padding:10px 11px; font:inherit; background:white; }
+    textarea { min-height:92px; resize:vertical; }
+    button { margin-top:10px; border:1px solid var(--ink); border-radius:6px; background:var(--ink); color:white; padding:9px 12px; font:inherit; cursor:pointer; }
+    .feedback { min-height:28px; margin-top:8px; color:var(--muted); }
+    .feedback.good { color:var(--good); }
+    .feedback.bad { color:var(--bad); }
+    details { margin-top:12px; background:var(--panel); border:1px solid var(--line); border-radius:8px; padding:12px 14px; }
+    summary { cursor:pointer; font-weight:700; }
+    .foot { color:var(--muted); font-size:14px; margin-top:20px; }
+    @media print {
+      body { background:#fff; } main { margin:0; width:100%; } a { color:inherit; text-decoration:none; }
+      button,input,textarea { display:none; } .box,.quiz,.callout,table,.stage,.scenario,details { break-inside:avoid; }
+    }
+    @media (max-width:940px) { .two,.three,.four { grid-template-columns:1fr; } }
+  </style>
+</head>
+<body>
+<main>
+  <header>
+    <h1>Lesson 0006: 乱序机器最后必须变回顺序机器</h1>
+    <p class="subtitle">Rename、Issue、DataPath、Execute 都在追求乱序并行；ROB、Commit、Redirect 负责把这些乱序结果重新变成精确、顺序、可恢复的架构状态。高性能不是只靠“窗口大”，还靠提交和恢复路径别把窗口里的成果浪费掉。</p>
+    <div class="meta">
+      <span class="pill">预计 40-55 分钟</span>
+      <span class="pill">主题：ROB / Commit / Redirect / Recovery</span>
+      <span class="pill">难度：中高++</span>
+    </div>
+  </header>
+
+  <section>
+    <h2>一、先把第五讲接住：执行完成不等于程序可见</h2>
+    <p>第 5 讲讲到 DataPath 把操作数送给执行单元，执行单元算完后会 writeback。这里很容易产生一个错觉：既然结果已经写回物理寄存器，指令是不是就“完成”了？微架构上可以说完成了，但架构上还没有。</p>
+    <table>
+      <thead><tr><th>事件</th><th>改变了什么</th><th>还不能承诺什么</th></tr></thead>
+      <tbody>
+        <tr><td>writeback</td><td>物理寄存器 ready，ROB entry 的 uop 完成计数更新。</td><td>不能说这条指令已经对程序可见。</td></tr>
+        <tr><td>commit / retire</td><td>最老连续前缀改变架构状态，旧物理寄存器可释放。</td><td>不能跳过更老的未完成指令。</td></tr>
+        <tr><td>redirect / flush</td><td>错误路径年轻指令被清掉，rename/front-end 转向正确路径。</td><td>不能保留错误路径的架构副作用。</td></tr>
+      </tbody>
+    </table>
+    <div class="callout">
+      <p><strong>这一讲的核心句：</strong>乱序执行可以早算、乱算、猜着算；但对外可见的架构状态必须像顺序机器一样，一条接一条精确发生。</p>
+    </div>
+  </section>
+
+  <section>
+    <h2>二、ROB 的两个身份：窗口账本 + 顺序闸门</h2>
+    <p>ROB 不是只用来“排队提交”。它首先是整个后端的在途指令账本：每条指令获得 ROB 身份后，IQ、LSQ、writeback、异常、redirect 都能用 ROB index 讨论“谁更老、谁更年轻”。然后它又是顺序闸门：只有 ROB head 位置开始的一段连续指令都满足条件，才能提交。</p>
+    <div class="two">
+      <div class="box">
+        <h3>作为窗口账本</h3>
+        <p>记录 valid、完成状态、异常、commit type、目的寄存器、store 状态、压缩 uop 计数等。乱序部件用它判断年龄和归属。</p>
+      </div>
+      <div class="box">
+        <h3>作为顺序闸门</h3>
+        <p>从最老指令开始扫描，形成可提交前缀。年轻指令即使早就 writeback，也必须等更老指令先过闸。</p>
+      </div>
+    </div>
+    <p>香山 ROB 文档中有一个很好的提示：ROB 采用分 bank 读的设计，提交时会从当前行和下一行准备候选数据，再选出提交组。这背后不是为了好看，而是因为“每拍最多提交 8 个 entry”本身就是一个有时序压力的数据路径。</p>
+  </section>
+
+  <section>
+    <h2>三、什么叫“可以提交”</h2>
+    <p>一条 ROB entry 在 head 附近能否提交，不是只看 writeback bit。你可以把提交条件想成一串 AND 门，而且这串 AND 门必须按年龄前缀传播。</p>
+    <table>
+      <thead><tr><th>条件</th><th>为什么需要它</th><th>设计味道</th></tr></thead>
+      <tbody>
+        <tr><td>entry 有效</td><td>空洞不能提交。</td><td>ROB 循环队列和 bank/line 管理。</td></tr>
+        <tr><td>所有 uop 完成</td><td>压缩 ROB 或向量/访存拆分时，一个 entry 可能对应多个完成事件。</td><td>uopNum / writebackNums 这类计数。</td></tr>
+        <tr><td>没有更老阻塞</td><td>提交必须是连续前缀。</td><td>prefix logic，宽提交时尤其关键。</td></tr>
+        <tr><td>没有待处理异常/中断</td><td>异常要精确，不能让异常之后的指令先对外可见。</td><td>oldest exception selection。</td></tr>
+        <tr><td>副作用安全</td><td>store、CSR、fence、WFI 等有架构副作用或全局顺序约束。</td><td>blockCommit / only-one-commit。</td></tr>
+      </tbody>
+    </table>
+    <details>
+      <summary>为什么异常时常常每拍只允许提交一条？</summary>
+      <p>异常/中断需要在精确点处理。宽提交组里如果有异常，硬件要确保异常前的状态已经正确提交，异常本身被准确识别，异常后的状态完全不可见。为了降低控制复杂度，很多路径会限制这类情况的提交宽度。</p>
+    </details>
+  </section>
+
+  <section>
+    <h2>四、物理寄存器为什么通常在 commit 后释放</h2>
+    <p>Rename 给目的寄存器分配新物理寄存器时，会记住同一个架构寄存器之前映射到的 old physical register。这个旧物理寄存器什么时候能回 free list？通常要等新定义的指令提交。</p>
+    <pre><code>rename:  x5 old=P12, new=P44
+execute: P44 gets result
+writeback: P44 ready
+commit: architectural x5 now definitely maps to P44
+release: P12 can return to free list</code></pre>
+    <p>如果在 writeback 时就释放 P12，后面发现这条指令其实在错误路径上，或者更老指令异常导致要回滚，机器可能需要恢复到 x5=P12 的状态，但 P12 已经被年轻指令重新拿去写了。这个错误非常隐蔽，所以“寄存器 ready”和“旧寄存器可释放”必须分开。</p>
+    <div class="callout">
+      <p><strong>XS-GEM5 锚点：</strong>KMHV3 配置里有 <code>commitWidth = 8</code>、<code>squashWidth = 8</code>、<code>phyregReleaseWidth = 8</code>、<code>numROBEntries = 352</code>。这些不是孤立数字：提交速度、错误路径清理速度、物理寄存器回收速度会一起决定 rename 端是否继续有资源。</p>
+    </div>
+  </section>
+
+  <section>
+    <h2>五、异常可以乱序发现，但只能顺序处理</h2>
+    <p>假设年轻 load 先执行，发现 page fault；更老的 branch 还没执行。你不能立刻把 page fault 报给软件，因为更老的 branch 可能会跳走，那个 load 本来就不该存在。ROB 的异常处理因此有一个关键原则：可以乱序收集异常，但只处理最老、真正到达提交点的异常。</p>
+    <div class="four">
+      <div class="stage ok"><b>发现异常</b><small>EXU/LSU/Decode 可能在不同时间报告异常。</small></div>
+      <div class="stage hot"><b>选择最老</b><small>用 ROB index 比较年龄，记录当前最老异常。</small></div>
+      <div class="stage hot"><b>到达 head</b><small>异常指令成为提交点，阻止普通 commit。</small></div>
+      <div class="stage bad"><b>flush/redirect</b><small>发起异常处理目标，清掉年轻路径。</small></div>
+    </div>
+    <p>香山 ROB 文档里也强调，异常生成模块要从入队异常和写回异常中找最老异常；对向量访存这类同一 ROB index 多 uop 的异常，还要处理更细的 vstart 顺序。</p>
+  </section>
+
+  <section>
+    <h2>六、Redirect：不是“清空流水线”这么简单</h2>
+    <p>redirect 可以来自分支预测错误、访存顺序违例、异常、中断、flush/replay 等。它们的共同点是：某个点之后的年轻工作都不能继续。但真正的恢复要做四件事。</p>
+    <table>
+      <thead><tr><th>恢复动作</th><th>含义</th><th>性能压力</th></tr></thead>
+      <tbody>
+        <tr><td>确定 redirect 点</td><td>刷自己还是只刷更年轻指令，target 是哪里。</td><td>越早知道 target，前端越早重启。</td></tr>
+        <tr><td>清掉年轻队列项</td><td>ROB、IQ、LSQ、执行流水、写回队列里的错误路径失效。</td><td>清理宽度和分布式状态决定恢复时间。</td></tr>
+        <tr><td>恢复 rename 状态</td><td>RAT/free-list/VType 等回到 redirect 点之前。</td><td>checkpoint 快但贵，walk 慢但省。</td></tr>
+        <tr><td>重新供给正确路径</td><td>frontend 从 target 取指，后端重新填窗口。</td><td>flush penalty 包括后端恢复和前端 refill。</td></tr>
+      </tbody>
+    </table>
+    <p>这也解释了你前面提到的 KMHV3 删除独立 Dispatch stage：少一级流水线确实可以减少 redirect/flush 后错误路径在管线里的深度。但 ROB/RAB walk、IQ/LSQ cancel、前端 target/refill 仍然是总 penalty 的组成部分。</p>
+  </section>
+
+  <section>
+    <h2>七、Snapshot vs Walk：恢复速度和面积的账</h2>
+    <p>恢复 rename 状态有两种极端思路。第一种是频繁做 checkpoint：遇到分支或关键点时保存 RAT/free-list 快照，redirect 时直接恢复。第二种是从 ROB/RAB 中按年龄 walk，把年轻指令的 rename 影响倒回去。真实设计往往混合两者。</p>
+    <div class="three">
+      <div class="box">
+        <h3>Checkpoint 快</h3>
+        <p>恢复延迟短，适合高频分支误预测路径；代价是快照数量、读写端口、free-list 状态保存都很贵。</p>
+      </div>
+      <div class="box">
+        <h3>Walk 省</h3>
+        <p>逐步扫描 ROB/RAB，按 entry 回收/恢复状态；代价是错误路径越长，恢复时间越长。</p>
+      </div>
+      <div class="box">
+        <h3>混合常见</h3>
+        <p>用 snapshot 找近点，再 walk 一小段；或者对 branch 用 checkpoint，对某些异常/flush 用 walk。</p>
+      </div>
+    </div>
+    <p>香山 ROB 文档中提到 redirect 后会进入 walk 状态，每拍 walk 多个 entry，并且要等 ROB、RAB、VTypeBuffer 等相关状态恢复结束才能回到正常状态。这就是为什么“squashWidth/walkWidth”不是边角参数，而是影响恢复吞吐的设计点。</p>
+  </section>
+
+  <section>
+    <h2>八、ROB 大小不是越大越无脑好</h2>
+    <p>大 ROB 能容纳更多在途指令，覆盖 cache miss 和长依赖链，这是乱序性能的基本来源。但 ROB 越大，年龄比较、指针管理、异常最老选择、提交读取、redirect walk、调试/性能计数状态都会更重。</p>
+    <table>
+      <thead><tr><th>增加 ROB entries 的收益</th><th>增加 ROB entries 的代价</th></tr></thead>
+      <tbody>
+        <tr><td>更多 MLP：多个 cache miss 可以同时在飞。</td><td>更大的状态阵列和更多读写更新。</td></tr>
+        <tr><td>更能跨越长延迟指令找独立工作。</td><td>redirect 时错误路径可能更长，清理成本更高。</td></tr>
+        <tr><td>减少前端/rename 因窗口满而停顿。</td><td>commit 仍按 head 前缀提交，head miss 会让大窗口也堵住。</td></tr>
+        <tr><td>更接近高性能商用核的大窗口风格。</td><td>面积、功耗、验证复杂度都显著上升。</td></tr>
+      </tbody>
+    </table>
+    <div class="callout">
+      <p><strong>Midcore 视角：</strong>midcore 的关键不是把所有参数推到旗舰核水平，而是在窗口、提交、恢复、寄存器堆、LSQ、预测器之间找到能闭频率、能控面积、还能跑出足够 IPC 的平衡点。</p>
+    </div>
+  </section>
+
+  <section>
+    <h2>九、三个练习：把 ROB 当性能机器看</h2>
+    <div class="scenario">
+      <p><strong>场景 1：</strong>ROB head 后面连续 8 个 entry 中，第 1、2、4、5、6、7、8 个都完成了，第 3 个还在等一个 L1 miss。提交宽度是 8。</p>
+      <label for="q1">问题：这一拍最多能提交几个 entry？为什么？</label>
+      <input id="q1" autocomplete="off" placeholder="数字 + 一句话">
+      <button type="button" onclick="checkQ1()">检查</button>
+      <div id="q1-fb" class="feedback"></div>
+    </div>
+    <div class="scenario" style="margin-top:12px;">
+      <p><strong>场景 2：</strong>一条年轻 load 先发现 page fault；更老的 branch 还没执行，可能会跳过这条 load。</p>
+      <label for="q2">问题：为什么不能立刻把 page fault 报给软件？ROB 应该做什么？</label>
+      <textarea id="q2" placeholder="写 2-3 句"></textarea>
+      <button type="button" onclick="checkQ2()">检查</button>
+      <div id="q2-fb" class="feedback"></div>
+    </div>
+    <div class="scenario" style="margin-top:12px;">
+      <p><strong>场景 3：</strong>一个 8-wide 核把 ROB 从 192 增到 352，但 commitWidth、squashWidth、phyregReleaseWidth 都还是 8。</p>
+      <label for="q3">问题：这个改动可能提升什么？又可能暴露什么瓶颈？</label>
+      <textarea id="q3" placeholder="写 3-5 句，提到窗口和恢复/提交/释放至少两项"></textarea>
+      <button type="button" onclick="checkQ3()">检查</button>
+      <div id="q3-fb" class="feedback"></div>
+    </div>
+  </section>
+
+  <section>
+    <h2>十、这节的总账</h2>
+    <div class="callout">
+      <p>ROB/Commit/Redirect 是乱序核的“现实结算层”。前半段越激进，后半段越要保证精确状态、顺序副作用和快速恢复。高性能设计不是只扩大窗口，而是让窗口里的工作能快速提交，让错误路径能快速消失，让 rename 资源能及时回收。</p>
+    </div>
+    <p>现在你可以把第 2-6 讲连成一条完整链：Rename 创建 speculative physical world；direct placement 把 uop 放进 ROB/IQ/LSQ；Issue/DataPath/EXU 乱序完成工作；ROB/Commit 把正确前缀变成架构状态；Redirect 把错误世界剪掉并恢复命名状态。</p>
+  </section>
+
+  <section>
+    <h2>课后阅读</h2>
+    <p>主读：<a href="https://docs.xiangshan.cc/projects/design/zh-cn/kunminghu-v3/backend/CtrlBlock/Rob/">香山 Kunminghu V3 ROB 文档</a>，重点看术语里的 Redirect/Walk/Snapshot、设计规格、提交、重定向和异常处理。对照速查：<a href="../reference/0006-rob-commit-redirect.html">ROB / Commit / Redirect Reference</a>。</p>
+    <p class="foot">下一节建议讲 LSQ / memory ordering：为什么 load 要早执行，但 store 又必须晚提交；为什么内存顺序违例会变成 replay/redirect 问题。</p>
+  </section>
+</main>
+<script>
+  function norm(s) { return s.toLowerCase().replace(/\s+/g, ' ').trim(); }
+  function checkQ1() {
+    const got = norm(document.getElementById('q1').value);
+    const fb = document.getElementById('q1-fb');
+    const ok = got.includes('2') && (got.includes('连续') || got.includes('前缀') || got.includes('老') || got.includes('head'));
+    fb.className = ok ? 'feedback good' : 'feedback bad';
+    fb.textContent = ok ? '对。只能提交从 head 开始的连续完成前缀，第 3 个没完成会挡住后面所有年轻 entry。' : '注意不是数完成了几个，而是从 ROB head 开始能形成多长的连续完成前缀。';
+  }
+  function checkQ2() {
+    const got = norm(document.getElementById('q2').value);
+    const precise = got.includes('精确') || got.includes('顺序') || got.includes('老') || got.includes('older') || got.includes('branch') || got.includes('分支');
+    const hold = got.includes('记录') || got.includes('等待') || got.includes('rob') || got.includes('最老') || got.includes('提交');
+    const fb = document.getElementById('q2-fb');
+    const ok = precise && hold;
+    fb.className = ok ? 'feedback good' : 'feedback bad';
+    fb.textContent = ok ? '对。异常可以先记录，但必须等它成为最老应处理指令时才精确上报；更老 branch 可能让它消失。' : '要击中两点：异常必须精确顺序处理；年轻异常先在 ROB/异常模块记录，等年龄关系确定。';
+  }
+  function checkQ3() {
+    const got = norm(document.getElementById('q3').value);
+    const benefit = got.includes('窗口') || got.includes('mlp') || got.includes('miss') || got.includes('延迟') || got.includes('覆盖');
+    const bottleneck = got.includes('commit') || got.includes('提交') || got.includes('squash') || got.includes('walk') || got.includes('redirect') || got.includes('恢复') || got.includes('释放') || got.includes('free');
+    const fb = document.getElementById('q3-fb');
+    const ok = benefit && bottleneck;
+    fb.className = ok ? 'feedback good' : 'feedback bad';
+    fb.textContent = ok ? '对。更大窗口能覆盖延迟/提升 MLP，但提交、错误路径清理和物理寄存器释放仍可能限制吞吐。' : '答案要同时提收益和瓶颈：窗口/MLP/长延迟覆盖；以及 commit/squash/walk/phyreg release 的限制。';
+  }
+</script>
+</body>
+</html>

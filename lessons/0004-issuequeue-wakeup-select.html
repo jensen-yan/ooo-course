@@ -1,0 +1,280 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Lesson 0004 - IssueQueue Wakeup/Select</title>
+  <style>
+    :root {
+      --ink:#20262a; --muted:#66727a; --line:#dbe1e5; --paper:#fbfaf7; --panel:#fff;
+      --accent:#1f6feb; --good:#1b7f4b; --warn:#9a5b13; --bad:#a23b3b; --code:#f3f5f6;
+    }
+    * { box-sizing:border-box; }
+    body { margin:0; color:var(--ink); background:var(--paper); font:16px/1.65 -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif; }
+    main { width:min(1120px, calc(100vw - 36px)); margin:38px auto 72px; }
+    h1,h2,h3 { line-height:1.18; margin:0; letter-spacing:0; }
+    h1 { font-size:36px; max-width:930px; }
+    h2 { font-size:23px; margin-top:40px; padding-top:24px; border-top:1px solid var(--line); }
+    h3 { font-size:17px; margin-top:18px; }
+    p { margin:10px 0 0; }
+    a { color:var(--accent); text-decoration-thickness:1px; text-underline-offset:3px; }
+    code { font-family:ui-monospace,SFMono-Regular,Menlo,monospace; font-size:.92em; background:var(--code); border-radius:4px; padding:1px 4px; }
+    pre { background:#172026; color:#eef6f8; padding:14px; border-radius:8px; overflow:auto; margin-top:14px; font-size:14px; line-height:1.5; }
+    .subtitle { color:var(--muted); max-width:870px; margin-top:10px; }
+    .meta { display:flex; flex-wrap:wrap; gap:8px; margin-top:18px; }
+    .pill { border:1px solid var(--line); border-radius:999px; padding:4px 10px; color:var(--muted); background:var(--panel); font-size:13px; }
+    .box,.quiz,.callout,.scenario { background:var(--panel); border:1px solid var(--line); border-radius:8px; padding:15px; }
+    .callout { border-left:4px solid var(--accent); }
+    .two { display:grid; grid-template-columns:1fr 1fr; gap:14px; margin-top:16px; }
+    .three { display:grid; grid-template-columns:repeat(3,1fr); gap:14px; margin-top:16px; }
+    .four { display:grid; grid-template-columns:repeat(4,1fr); gap:10px; margin-top:16px; }
+    table { width:100%; border-collapse:collapse; margin-top:14px; background:var(--panel); border:1px solid var(--line); }
+    th,td { text-align:left; vertical-align:top; padding:10px 12px; border-bottom:1px solid var(--line); }
+    th { color:var(--muted); font-size:13px; }
+    tr:last-child td { border-bottom:0; }
+    .stage { min-height:136px; background:var(--panel); border:1px solid var(--line); border-radius:8px; padding:12px; }
+    .stage b { display:block; }
+    .stage small { display:block; color:var(--muted); line-height:1.38; margin-top:6px; }
+    .ok { border-top:4px solid var(--good); }
+    .hot { border-top:4px solid var(--warn); }
+    .bad { border-top:4px solid var(--bad); }
+    label { display:block; margin-top:10px; }
+    textarea,input { width:100%; margin-top:8px; border:1px solid var(--line); border-radius:6px; padding:10px 11px; font:inherit; background:white; }
+    textarea { min-height:90px; resize:vertical; }
+    button { margin-top:10px; border:1px solid var(--ink); border-radius:6px; background:var(--ink); color:white; padding:9px 12px; font:inherit; cursor:pointer; }
+    .feedback { min-height:28px; margin-top:8px; color:var(--muted); }
+    .feedback.good { color:var(--good); }
+    .feedback.bad { color:var(--bad); }
+    details { margin-top:12px; background:var(--panel); border:1px solid var(--line); border-radius:8px; padding:12px 14px; }
+    summary { cursor:pointer; font-weight:700; }
+    .foot { color:var(--muted); font-size:14px; margin-top:20px; }
+    @media print {
+      body { background:#fff; } main { margin:0; width:100%; } a { color:inherit; text-decoration:none; }
+      button,input,textarea { display:none; } .box,.quiz,.callout,table,.stage,.scenario,details { break-inside:avoid; }
+    }
+    @media (max-width:940px) { .two,.three,.four { grid-template-columns:1fr; } }
+  </style>
+</head>
+<body>
+<main>
+  <header>
+    <h1>Lesson 0004: IssueQueue 的难点不是“等操作数 ready”，而是 wakeup/select 要在高频下做完</h1>
+    <p class="subtitle">上一讲到了 direct placement：uop 已经带着 ROB/LSQ identity 进入等待结构。现在看真正的乱序核心：IssueQueue 如何监听生产者、维护年龄、选择 oldest-ready，并避免未来写回冲突。</p>
+    <div class="meta">
+      <span class="pill">预计 30-45 分钟</span>
+      <span class="pill">主题：wakeup / select / age matrix</span>
+      <span class="pill">难度：中高+</span>
+    </div>
+  </header>
+
+  <section>
+    <h2>先回答你的问题：Load 为什么 issue 前就要进 LSQ</h2>
+    <p>你的理解现在是对的：一条 load/store 在进入乱序等待区时，就需要同时获得 ROB 顺序身份和 LSQ 顺序身份。Issue 不是“加入 LSQ”，而是“从 IQ 选出来去做地址生成/访存流水”。</p>
+    <table>
+      <thead><tr><th>结构</th><th>何时分配身份</th><th>为什么不能等到 issue 后</th></tr></thead>
+      <tbody>
+        <tr><td>ROB</td><td>Rename/direct-placement 边界，按程序序前缀分配。</td><td>提交、异常、redirect、调试 robidx 都要求全局顺序身份。</td></tr>
+        <tr><td>LQ/SQ</td><td>load/store 进入后端等待结构前分配。</td><td>load-store 顺序、违例检查、重放、store commit、地址/数据分离都需要年龄关系。</td></tr>
+        <tr><td>IQ</td><td>同一入口边界进入可执行等待区。</td><td>IQ 负责等待 RAW、FU、端口、写回冲突等条件，然后乱序 issue。</td></tr>
+      </tbody>
+    </table>
+    <div class="callout">
+      <p><strong>更精确的说法：</strong>当前 KMHV3 删除独立 Dispatch stage 后，这些“入队/身份分配/资源检查”概念上被压到 Rename 后的 direct-placement 边界。真实 RTL 可能仍有握手、局部打拍、valid/ready 传播，但不再有原来的中间 dispatchQueue 流水级。</p>
+    </div>
+  </section>
+
+  <section>
+    <h2>一、IQ 是乱序开始的地方</h2>
+    <p>Rename 和 direct placement 仍然大体按程序序前缀推进；到了 IQ，机器才真正把“能跑的先跑”释放出来。一个 IQ entry 不是只存一条指令，它至少要保存：</p>
+    <div class="four">
+      <div class="stage ok"><b>身份</b><small>ROB index、可能的 LQ/SQ index、线程/ftq/redirect 相关信息。</small></div>
+      <div class="stage hot"><b>依赖状态</b><small>每个源操作数的物理寄存器 tag 和 ready bit。</small></div>
+      <div class="stage hot"><b>执行约束</b><small>FU 类型、出口 mask、读口/写口需求、是否可推测唤醒。</small></div>
+      <div class="stage bad"><b>年龄关系</b><small>在多个 ready uop 里尽量选择更老者，避免饥饿和长依赖链被卡住。</small></div>
+    </div>
+  </section>
+
+  <section>
+    <h2>二、为什么 wakeup/select 是热路径</h2>
+    <p>一个朴素 IQ 每拍要做这样的事情：</p>
+    <pre><code>for each iq_entry:
+  for each src_operand:
+    if wakeup_tag == src_tag:
+      src_ready = true
+
+for each issue_port:
+  candidates = entries where all_src_ready && fu_compatible && !wb_conflict
+  winner = oldest(candidates)
+  send winner to DataPath</code></pre>
+    <p>这看起来像两行伪代码，但硬件上很贵：</p>
+    <table>
+      <thead><tr><th>动作</th><th>规模近似</th><th>为什么痛</th></tr></thead>
+      <tbody>
+        <tr><td>Tag compare</td><td>entries × srcs × wakeup ports</td><td>每个唤醒 tag 要广播到很多 entry，做大量比较并更新 ready bit。</td></tr>
+        <tr><td>Ready reduce</td><td>entries × srcs</td><td>每项要快速知道所有源是否 ready。</td></tr>
+        <tr><td>FU/port mask</td><td>entries × issue ports</td><td>不是每个 ready uop 都能去任意出口。</td></tr>
+        <tr><td>Age select</td><td>entries × issue ports</td><td>oldest-ready 选择如果每拍现比较年龄，路径会很长。</td></tr>
+        <tr><td>Conflict check</td><td>ports × FU latencies × WB ports</td><td>现在 issue 的指令可能和几拍后的写回撞车。</td></tr>
+      </tbody>
+    </table>
+    <p>所以现代 OOO 核心不会喜欢“一个超大统一 IQ + 任意 FU 全连接 + 全局 oldest-ready”这种看起来很优雅的形状。它太像论文图，太不像能跑高频的后端。</p>
+  </section>
+
+  <section>
+    <h2>三、分布式 IQ：少一点全局最优，多一点物理现实</h2>
+    <p>KMHV3Scheduler 的本地配置把 IQ 分成多组：整数、load、store-address、store-data、FP、vector。香山 IssueQueue 文档也把 IQ 职责拆成入队、年龄维护、发射选择、推测唤醒、写回冲突提前判断等功能。</p>
+    <div class="two">
+      <div class="box">
+        <h3>集中式 IQ 的诱惑</h3>
+        <p>所有 uop 在一个大池子里，理论上调度自由度最大，容易找到全局 oldest-ready。</p>
+        <p>问题是 tag broadcast、年龄选择、FU mask、旁路和布线都变成全局问题。</p>
+      </div>
+      <div class="box">
+        <h3>分布式 IQ 的现实</h3>
+        <p>每类 uop 进入局部队列，调度自由度少一点，但广播范围、选择范围、FU/读写口距离更可控。</p>
+        <p>代价是 direct placement 更重要：入队时选错 cluster，后面很难补救。</p>
+      </div>
+    </div>
+  </section>
+
+  <section>
+    <h2>四、Age matrix：面积换时序</h2>
+    <p>oldest-ready select 的朴素做法是：每个 ready entry 都拿年龄和其他 ready entry 比一遍，然后选最老。问题是比较器很多，组合路径很长。另一种思路是入队时维护一个年龄矩阵：</p>
+    <pre><code>M[i][j] = 1  表示 entry i 比 entry j 更老
+
+当 entry k 新入队:
+  M[k][*] = 0   // k 不比任何已有 entry 老
+  M[*][k] = 1   // 所有已有 entry 都比 k 老
+
+选择时:
+  valid_ready_oldest[i] =
+    ready[i] && fu_ok[i] && wb_ok[i] && all_j( !ready[j] || M[i][j] )
+</code></pre>
+    <p>这不是免费午餐：矩阵是 O(N²) 状态。但它把“每拍重新比较年龄”的时序压力，换成“入队/出队时维护状态 + 选择时读矩阵”。这就是后端常见的味道：用面积、状态和局部规则，把高频当拍路径变短。</p>
+    <details>
+      <summary>为什么不是所有 IQ 都做一个巨大 age matrix？</summary>
+      <p>因为 O(N²) 会随 entry 数快速变大，而且矩阵本身也要被 ready/fu/port 条件筛选。分布式 IQ 的一个收益就是让每个 age problem 小一点。</p>
+    </details>
+  </section>
+
+  <section>
+    <h2>五、Entry 分级：Enq / Simple / Complex 的意义</h2>
+    <p>香山 IssueQueue 文档提到 Entry 可分成至多三类，并通过 AgeDetector 维护年龄关系。你可以这样理解这个设计动机：</p>
+    <table>
+      <thead><tr><th>Entry 类别</th><th>直觉含义</th><th>为什么有助于时序</th></tr></thead>
+      <tbody>
+        <tr><td>EnqEntry</td><td>刚入队的短暂停靠区。</td><td>入队路径可以先写小结构，不急着进入大 entry 池的全部复杂逻辑。</td></tr>
+        <tr><td>SimpleEntry</td><td>普通等待区。</td><td>大多数 uop 在这里等 wakeup/select。</td></tr>
+        <tr><td>ComplexEntry</td><td>更复杂或更老的等待区。</td><td>若类间年龄有严格关系，select 可以先类内选，再类间选，降低一次性全局选择压力。</td></tr>
+      </tbody>
+    </table>
+    <p>关键不是名字，而是分层：把“所有 entry 混在一起做一个大选择器”拆成几个小选择器，再做较小的汇总选择。</p>
+  </section>
+
+  <section>
+    <h2>六、推测唤醒：为了性能，提前相信固定延迟</h2>
+    <p>如果只在写回时唤醒消费者，消费者至少晚一拍甚至多拍才知道源操作数 ready。对于固定延迟 ALU/FPU 操作，IQ 可以在生产者 issue 时就预测它何时产出结果，于是在合适的未来周期发出 speculative wakeup。</p>
+    <pre><code>cycle T:
+  producer issue, known latency = 2
+  WakeupQueue records producer tag in latency-2 pipe
+
+cycle T+2 or nearby:
+  wakeup tag broadcast to dependent entries
+  consumer becomes ready early enough to catch bypass/forwarding path</code></pre>
+    <p>但 load、TLB miss、cache miss、访存违例、写回口冲突会让“预测的 ready”变脆。于是硬件还要能取消、重放、屏蔽冲突。推测唤醒的哲学是：固定延迟路径大胆推，非确定路径谨慎处理。</p>
+  </section>
+
+  <section>
+    <h2>七、写回冲突为什么会反过来限制 Issue</h2>
+    <p>你现在 issue 的一条指令，不是只占用“现在”的 FU。它还会在未来某个周期需要写回端口。若同一个 EXU 或寄存器堆写口在同一拍被多条不同延迟的指令同时占用，就会冲突。</p>
+    <pre><code>cycle T:     issue MUL, latency 2, will write at T+2
+cycle T+2:   issue ALU, latency 0, also wants to write now
+
+如果二者共用同一个写回口，就发生未来写回冲突。</code></pre>
+    <p>所以 IQ select 不能只看 <code>ready && oldest</code>，还要看未来几拍的 FU/WB busy table。香山 IssueQueue 文档里也明确把写回冲突提前判断列为 IQ 功能之一。</p>
+  </section>
+
+  <section>
+    <h2>八、一拍 select 的真实候选过滤顺序</h2>
+    <p>更接近硬件直觉的 select 不是“找最老 ready”，而是多层 mask 叠加：</p>
+    <pre><code>valid_mask     = entries.valid
+ready_mask     = all_src_ready(entries)
+fu_mask        = entry can use this issue port / FU
+age_mask       = oldest among candidates
+wb_mask        = no predicted writeback conflict
+redirect_mask  = not killed by squash / replay / cancel
+
+candidate_mask = valid & ready & fu & wb & !redirect
+winner         = oldest(candidate_mask)</code></pre>
+    <p>这些 mask 的顺序在 RTL 里可以重排、拆拍、预计算，但概念上你要记住：<strong>Issue 是一系列“可发射性证明”，不是单纯的 ready bit。</strong></p>
+  </section>
+
+  <section>
+    <h2>九、设计练习</h2>
+    <div class="scenario">
+      <p><strong>场景 1：</strong>一个 32-entry 集中式整数 IQ，有 2 个源操作数、6 个 wakeup source、4 个 issue ports。</p>
+      <label for="q1">问题：只考虑 tag compare，朴素 wakeup 每拍大约需要多少个 tag 比较？这个数字说明什么？</label>
+      <input id="q1" autocomplete="off" placeholder="数字 + 一句话">
+      <button type="button" onclick="checkQ1()">检查</button>
+      <div id="q1-fb" class="feedback"></div>
+    </div>
+    <div class="scenario" style="margin-top:12px;">
+      <p><strong>场景 2：</strong>你要在 ready 指令中选择 oldest，但发现比较所有 entry 的年龄路径太长。</p>
+      <label for="q2">问题：为什么 age matrix 是一个合理的面积换时序方案？</label>
+      <textarea id="q2" placeholder="写 1-3 句"></textarea>
+      <button type="button" onclick="checkQ2()">检查</button>
+      <div id="q2-fb" class="feedback"></div>
+    </div>
+    <div class="scenario" style="margin-top:12px;">
+      <p><strong>场景 3：</strong>一条 2-cycle MUL 已经计划在 T+2 写回，同一写口上 T+2 又想 issue 一条 0-cycle ALU。</p>
+      <label for="q3">问题：IQ select 为什么应该阻止这条 ALU，或者选择别的 uop？</label>
+      <textarea id="q3" placeholder="写 1-2 句"></textarea>
+      <button type="button" onclick="checkQ3()">检查</button>
+      <div id="q3-fb" class="feedback"></div>
+    </div>
+  </section>
+
+  <section>
+    <h2>十、这节的总账</h2>
+    <div class="callout">
+      <p>IssueQueue 是性能、时序、面积的交汇点：更大的 IQ 增加乱序窗口，但放大 wakeup/select；更多 issue ports 提升峰值吞吐，但放大 oldest-ready 和写回冲突判断；更激进的推测唤醒提升 IPC，但需要取消和重放兜底。</p>
+    </div>
+    <p>到这里，你应该能看懂为什么商业大核会花大量晶体管做复杂 scheduler，但也为什么 midcore 不会无脑追求超大集中式 IQ。优秀设计是在“足够多的调度自由度”和“能闭合的物理实现”之间找平衡。</p>
+  </section>
+
+  <section>
+    <h2>课后阅读</h2>
+    <p>主读：<a href="https://docs.xiangshan.cc/projects/design/zh-cn/kunminghu-v3/backend/Schedule_And_Issue/IssueQueue/">香山 Kunminghu V3 IssueQueue 文档</a>，重点看设计规格、指令年龄关系维护、发射选择、推测唤醒、写回冲突提前判断。对照速查：<a href="../reference/0004-issuequeue-wakeup-select.html">IssueQueue Wakeup/Select Reference</a>。</p>
+    <p class="foot">下一节建议讲 DataPath / register-file ports：为什么后读寄存器堆让 IQ 更轻，但把读口、bank、bypass 和 Reg Cache 变成新的核心压力。</p>
+  </section>
+</main>
+<script>
+  function norm(s) { return s.toLowerCase().replace(/\s+/g, ' ').trim(); }
+  function checkQ1() {
+    const got = norm(document.getElementById('q1').value);
+    const fb = document.getElementById('q1-fb');
+    const ok = got.includes('384') || (got.includes('32') && got.includes('2') && got.includes('6'));
+    fb.className = ok ? 'feedback good' : 'feedback bad';
+    fb.textContent = ok ? '对。32 × 2 × 6 = 384 个比较，只是 wakeup 的一部分，已经很可观。' : '按 entries × src operands × wakeup sources 算：32 × 2 × 6。';
+  }
+  function checkQ2() {
+    const got = norm(document.getElementById('q2').value);
+    const hasArea = got.includes('面积') || got.includes('矩阵') || got.includes('状态') || got.includes('n²') || got.includes('o(n');
+    const hasTiming = got.includes('时序') || got.includes('路径') || got.includes('比较') || got.includes('提前') || got.includes('维护');
+    const fb = document.getElementById('q2-fb');
+    const ok = hasArea && hasTiming;
+    fb.className = ok ? 'feedback good' : 'feedback bad';
+    fb.textContent = ok ? '对。入队/出队时维护年龄状态，选择时少做实时年龄比较。' : '要说出交易：多存 O(N²) 年龄状态，换掉每拍实时年龄比较的长路径。';
+  }
+  function checkQ3() {
+    const got = norm(document.getElementById('q3').value);
+    const hasConflict = got.includes('冲突') || got.includes('写回') || got.includes('端口') || got.includes('wb');
+    const hasFuture = got.includes('未来') || got.includes('t+2') || got.includes('同一拍') || got.includes('同时');
+    const fb = document.getElementById('q3-fb');
+    const ok = hasConflict && hasFuture;
+    fb.className = ok ? 'feedback good' : 'feedback bad';
+    fb.textContent = ok ? '对。Issue 选择必须考虑未来写回资源，不只是当前 FU 空闲。' : '关键是未来同拍争同一写回口，所以 select 要提前屏蔽。';
+  }
+</script>
+</body>
+</html>

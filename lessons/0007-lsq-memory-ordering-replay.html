@@ -1,0 +1,281 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Lesson 0007 - LSQ、内存顺序与 Replay</title>
+  <style>
+    :root {
+      --ink:#20262a; --muted:#66727a; --line:#dbe1e5; --paper:#fbfaf7; --panel:#fff;
+      --accent:#1f6feb; --good:#1b7f4b; --warn:#9a5b13; --bad:#a23b3b; --code:#f3f5f6;
+    }
+    * { box-sizing:border-box; }
+    body { margin:0; color:var(--ink); background:var(--paper); font:16px/1.65 -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif; }
+    main { width:min(1120px, calc(100vw - 36px)); margin:38px auto 72px; }
+    h1,h2,h3 { line-height:1.18; margin:0; letter-spacing:0; }
+    h1 { font-size:36px; max-width:980px; }
+    h2 { font-size:23px; margin-top:40px; padding-top:24px; border-top:1px solid var(--line); }
+    h3 { font-size:17px; margin-top:18px; }
+    p { margin:10px 0 0; }
+    a { color:var(--accent); text-decoration-thickness:1px; text-underline-offset:3px; }
+    code { font-family:ui-monospace,SFMono-Regular,Menlo,monospace; font-size:.92em; background:var(--code); border-radius:4px; padding:1px 4px; }
+    pre { background:#172026; color:#eef6f8; padding:14px; border-radius:8px; overflow:auto; margin-top:14px; font-size:14px; line-height:1.5; }
+    .subtitle { color:var(--muted); max-width:900px; margin-top:10px; }
+    .meta { display:flex; flex-wrap:wrap; gap:8px; margin-top:18px; }
+    .pill { border:1px solid var(--line); border-radius:999px; padding:4px 10px; color:var(--muted); background:var(--panel); font-size:13px; }
+    .box,.quiz,.callout,.scenario { background:var(--panel); border:1px solid var(--line); border-radius:8px; padding:15px; }
+    .callout { border-left:4px solid var(--accent); }
+    .two { display:grid; grid-template-columns:1fr 1fr; gap:14px; margin-top:16px; }
+    .three { display:grid; grid-template-columns:repeat(3,1fr); gap:14px; margin-top:16px; }
+    .four { display:grid; grid-template-columns:repeat(4,1fr); gap:10px; margin-top:16px; }
+    table { width:100%; border-collapse:collapse; margin-top:14px; background:var(--panel); border:1px solid var(--line); }
+    th,td { text-align:left; vertical-align:top; padding:10px 12px; border-bottom:1px solid var(--line); }
+    th { color:var(--muted); font-size:13px; }
+    tr:last-child td { border-bottom:0; }
+    .stage { min-height:146px; background:var(--panel); border:1px solid var(--line); border-radius:8px; padding:12px; }
+    .stage b { display:block; }
+    .stage small { display:block; color:var(--muted); line-height:1.38; margin-top:6px; }
+    .ok { border-top:4px solid var(--good); }
+    .hot { border-top:4px solid var(--warn); }
+    .bad { border-top:4px solid var(--bad); }
+    label { display:block; margin-top:10px; }
+    textarea,input { width:100%; margin-top:8px; border:1px solid var(--line); border-radius:6px; padding:10px 11px; font:inherit; background:white; }
+    textarea { min-height:92px; resize:vertical; }
+    button { margin-top:10px; border:1px solid var(--ink); border-radius:6px; background:var(--ink); color:white; padding:9px 12px; font:inherit; cursor:pointer; }
+    .feedback { min-height:28px; margin-top:8px; color:var(--muted); }
+    .feedback.good { color:var(--good); }
+    .feedback.bad { color:var(--bad); }
+    details { margin-top:12px; background:var(--panel); border:1px solid var(--line); border-radius:8px; padding:12px 14px; }
+    summary { cursor:pointer; font-weight:700; }
+    .foot { color:var(--muted); font-size:14px; margin-top:20px; }
+    @media print {
+      body { background:#fff; } main { margin:0; width:100%; } a { color:inherit; text-decoration:none; }
+      button,input,textarea { display:none; } .box,.quiz,.callout,table,.stage,.scenario,details { break-inside:avoid; }
+    }
+    @media (max-width:940px) { .two,.three,.four { grid-template-columns:1fr; } }
+  </style>
+</head>
+<body>
+<main>
+  <header>
+    <h1>Lesson 0007: Load 想早跑，Store 想晚暴露，LSQ 在中间收拾残局</h1>
+    <p class="subtitle">这一讲把第 3 讲的 LSQ 入队、第 6 讲的 commit/redirect 连起来：load 为了性能会尽早执行，store 为了精确状态通常要等提交后才对外可见。LSQ 的核心工作，就是让这两个方向同时成立。</p>
+    <div class="meta">
+      <span class="pill">预计 45-60 分钟</span>
+      <span class="pill">主题：LSQ / StoreQueue / Load replay</span>
+      <span class="pill">难度：高</span>
+    </div>
+  </header>
+
+  <section>
+    <h2>一、先纠正一个直觉：内存依赖不是寄存器依赖</h2>
+    <p>寄存器依赖在 Rename 后基本变成物理寄存器 tag 问题：消费者等生产者写回即可。内存依赖更麻烦，因为两条访存指令是否冲突，常常要等地址计算、地址翻译甚至 mask 对齐之后才知道。</p>
+    <pre><code>store [x10 + 8] = x3
+load  x5 = [x11 + 0]
+
+在执行前，你不知道 x10+8 和 x11+0 是否是同一个地址。
+如果 load 等所有 older store 都完成，安全但慢。
+如果 load 先跑，快，但需要违例检测和恢复。</code></pre>
+    <div class="callout">
+      <p><strong>LSQ 的本质：</strong>给 load/store 一个程序序身份，然后允许它们在这个身份保护下乱序执行。身份用于查询 older store、检测 younger load 违例、提交 store、以及 redirect/replay。</p>
+    </div>
+  </section>
+
+  <section>
+    <h2>二、为什么 load/store 在 issue 前就要入队 LSQ</h2>
+    <p>你前面已经抓到一个关键点：一条 load 不是 issue 以后才进入 LSQ，而是在进入后端等待结构时就要拿到 ROB 身份和 LQ 身份；store 也要拿到 SQ 身份。原因很简单：等到 issue 后再分配，已经太晚了。</p>
+    <table>
+      <thead><tr><th>身份</th><th>没有它会怎样</th><th>它支持什么动作</th></tr></thead>
+      <tbody>
+        <tr><td>ROB index</td><td>无法判断全局 older/younger。</td><td>commit、异常、redirect、flush 范围。</td></tr>
+        <tr><td>LQ pointer</td><td>load 完成后无法被 store 检查是否被越过。</td><td>RAW/RAR 检查、load replay、异常记录。</td></tr>
+        <tr><td>SQ pointer</td><td>load 无法查询“自己之前有哪些 store”。</td><td>store-to-load forwarding、store commit、SBuffer 写入。</td></tr>
+      </tbody>
+    </table>
+    <p>香山 LSQ 文档把 LSQ 分成 LoadQueue 和 StoreQueue，并说明 LSQ 会更新 Load 的 LqPtr 和 Store 的 SqPtr。文档里仍会出现 Dispatch 阶段字样；在你当前关注的 KMHV3 配置里，独立 Dispatch stage 已关闭，所以我们把它理解为 direct-placement 边界上的分配/入队动作，而不是一个独立流水级。</p>
+  </section>
+
+  <section>
+    <h2>三、StoreQueue：store 不是一条单一流水线</h2>
+    <p>StoreQueue 是所有 store 的生命周期账本。它要保存 store 的地址、数据、mask、状态位，还要给 load 提供查询接口。香山文档里很重要的一点是：store 做了地址和数据分离发射，StoreUnit 走地址，StdExeUnit 走数据。</p>
+    <div class="two">
+      <div class="box">
+        <h3>Store address path</h3>
+        <p>计算虚拟地址、翻译物理地址，更新 SQ 的 addrvalid/paddr。地址 ready 后才能参与 load forwarding 和违例检查。</p>
+      </div>
+      <div class="box">
+        <h3>Store data path</h3>
+        <p>准备 store data/mask，更新 SQ 的 datavalid。数据 ready 后，匹配的 younger load 才能 forward。</p>
+      </div>
+    </div>
+    <p>这个拆分很高性能：store 地址和数据的依赖链可能不同，分开发射能减少等待。但它也让 load 面临三种情况。</p>
+    <table>
+      <thead><tr><th>load 查询 older store 时看到</th><th>load 应该怎么做</th><th>性能/正确性含义</th></tr></thead>
+      <tbody>
+        <tr><td>没有同地址 older store</td><td>访问 DCache。</td><td>最快路径。</td></tr>
+        <tr><td>最近 older store 地址匹配且数据 ready</td><td>从 StoreQueue forward。</td><td>不等 store 写 cache，也能得到正确值。</td></tr>
+        <tr><td>可能相关的 older store 数据或地址未 ready</td><td>等待、阻塞或先投机，失败后 replay。</td><td>核心权衡点。</td></tr>
+      </tbody>
+    </table>
+  </section>
+
+  <section>
+    <h2>四、Store-to-load forwarding：为什么要找“最近的 older store”</h2>
+    <p>如果多个 older store 都写同一个地址，load 应该读取程序序上离它最近的那一条 older store 的值。不是最早的 store，也不是随便一条。</p>
+    <pre><code>store A = 1    // older
+store A = 2    // closer older
+load  r = A    // should get 2</code></pre>
+    <p>硬件上这意味着 SQ 查询不是简单 CAM 命中即可，还要结合 SQ pointer 的环形年龄关系、地址/mask 重叠、数据有效位，从所有匹配项中选出正确的 forwarding source。香山 StoreQueue 文档中也提到 load 会查询 SQ，找出比 load 老的 store 范围，并按字节做树形数据选择。</p>
+    <details>
+      <summary>为什么 forwarding 很贵？</summary>
+      <p>因为它接近一个多端口、按字节 mask、带年龄选择的 CAM+Mux 网络。load 宽度越大、SQ 越大、store data 越宽，这个网络越难闭时序，所以真实设计会用分 bank、分阶段、预测、保守等待等手段限制它。</p>
+    </details>
+  </section>
+
+  <section>
+    <h2>五、Load 早执行的赌局：等所有 store，还是相信预测</h2>
+    <p>load 面对 older store 地址未知时，有两条路线。</p>
+    <div class="two">
+      <div class="box">
+        <h3>保守等待</h3>
+        <p>等所有 older store 地址都 ready，再决定是否访问 DCache 或 forward。正确性简单，但许多无关 load 会被白白拖慢。</p>
+      </div>
+      <div class="box">
+        <h3>投机执行</h3>
+        <p>预测 older store 不相关，让 load 先跑。若后来发现同地址 older store，触发 violation，重放 load 及其消费者。</p>
+      </div>
+    </div>
+    <p>高性能核通常不能完全保守，否则 load miss latency、MLP、整数依赖链都会被 store 地址拖住。于是它要有 memory dependence predictor 或 replay-based 策略：大多数安全 load 先跑，少数犯错的 load 付恢复代价。</p>
+  </section>
+
+  <section>
+    <h2>六、RAW violation：老 store 后到，年轻 load 已经拿错值</h2>
+    <p>LoadQueueRAW 的作用可以这样理解：当某条 store 的地址终于算出来时，去检查它之后是否已经有 younger load 访问了同一地址且没有正确 forward。如果有，就发生 store-load 违例。</p>
+    <div class="four">
+      <div class="stage ok"><b>Load 先跑</b><small>它没有看到相关 older store，或者预测 older store 不相关。</small></div>
+      <div class="stage hot"><b>Store 地址后到</b><small>older store 终于得到物理地址和 mask。</small></div>
+      <div class="stage hot"><b>RAW 检查命中</b><small>发现 younger load 已完成/在流水中，地址重叠。</small></div>
+      <div class="stage bad"><b>Redirect / Replay</b><small>找到最老违例 load，冲刷它及之后路径，重新执行。</small></div>
+    </div>
+    <p>香山 LoadQueueRAW 文档明确把这种情况描述为 store-to-load forwarding 违例：store 地址或数据没准备好时，load 没有 forward 到正确 store 数据就已经继续执行，消费者也可能全错，所以要找到最老违例 load 并向 RedirectGenerator 发请求。</p>
+  </section>
+
+  <section>
+    <h2>七、LoadQueueReplay：不是所有失败都值得 flush</h2>
+    <p>不是每个 load 失败都要全管线 redirect。有些失败只是资源没准备好，放进 LoadQueueReplay 等条件成熟后重发就行。香山 LoadQueueReplay 文档列了很多原因：TLB miss、DCache miss、MSHR 不足、bank conflict、StoreQueue forwarding 数据未 ready、RAR/RAW 队列空间不足等。</p>
+    <table>
+      <thead><tr><th>失败类型</th><th>更像 replay</th><th>更像 redirect</th></tr></thead>
+      <tbody>
+        <tr><td>TLB miss / DCache miss</td><td>等 hint/refill/MSHR，再重发 load。</td><td>通常不需要冲刷后续指令，除非异常或强序约束。</td></tr>
+        <tr><td>bank conflict / MSHR full</td><td>资源型失败，等待资源再试。</td><td>不改变程序路径。</td></tr>
+        <tr><td>store data 未 ready</td><td>等对应 SQ entry 数据 ready 再重发。</td><td>若消费者已基于错误值执行，则要更强恢复。</td></tr>
+        <tr><td>store-load ordering violation</td><td>可从违例 load 重新执行。</td><td>若错误值已污染年轻路径，常用 redirect 清掉 younger 指令。</td></tr>
+      </tbody>
+    </table>
+    <div class="callout">
+      <p><strong>判断标准：</strong>资源还没准备好，通常 replay 足够；已经让错误值进入年轻依赖链，就要用 redirect/flush 把错误路径剪掉。</p>
+    </div>
+  </section>
+
+  <section>
+    <h2>八、Store commit：store 可以早准备，但不能早外露</h2>
+    <p>store 的地址和数据可以在乱序阶段早早准备好，甚至被 younger load forward。但普通 store 真正写入 SBuffer/cache，通常要等 ROB commit 以后。原因和第 6 讲一样：store 是外部可见副作用，错误路径 store 绝不能污染内存系统。</p>
+    <table>
+      <thead><tr><th>阶段</th><th>store 能做什么</th><th>还不能做什么</th></tr></thead>
+      <tbody>
+        <tr><td>LSQ 入队</td><td>拿到 SQ pointer，开始生命周期。</td><td>不能写内存。</td></tr>
+        <tr><td>地址 ready</td><td>更新 addrvalid/paddr，参与 forwarding/violation 检查。</td><td>不能对外可见。</td></tr>
+        <tr><td>数据 ready</td><td>更新 datavalid/data/mask，可给 younger load forward。</td><td>不能越过 ROB commit 写出。</td></tr>
+        <tr><td>ROB commit</td><td>标记 committed，按序写 SBuffer。</td><td>还可能受 MMIO/NC/非对齐/SBuffer 空间限制。</td></tr>
+      </tbody>
+    </table>
+    <p>香山 StoreQueue 文档中 store 指令提交以及写入 SBuffer 是单独一节；MMIO 和 NonCacheable store 更保守，要等提交并按顺序发请求。这就是“外部世界”对乱序核的硬约束。</p>
+  </section>
+
+  <section>
+    <h2>九、XS-GEM5 里的 KMHV3 锚点</h2>
+    <p>先不钻 C++，只看配置已经能看到设计压力：</p>
+    <pre><code>KMHV3:
+  LQEntries = 72
+  SQEntries = 56
+  RARQEntries = 72
+  RAWQEntries = 32
+  LoadCompletionWidth = 8
+  StoreCompletionWidth = 4
+  SbufferEntries = 16
+  EnableLdMissReplay = True
+  EnablePipeNukeCheck = True
+  BankConflictCheck = True</code></pre>
+    <p>这些数字说明 LSQ 是一个多维瓶颈：LQ/SQ 容量限制 rename/direct placement；load/store 完成宽度限制每拍能退休多少访存状态；RAWQ/RARQ 和 ReplayQueue 决定投机 load 出错后能否低成本恢复；SBuffer 决定 committed store 离开 SQ 的速度。</p>
+  </section>
+
+  <section>
+    <h2>十、三个练习：用 LSQ 身份推理</h2>
+    <div class="scenario">
+      <p><strong>场景 1：</strong>程序序里有一个 older store S，地址还没算出来；younger load L 的地址 ready。设计 A 让 L 等 S 地址，设计 B 让 L 先访问 DCache。</p>
+      <label for="q1">问题：A 和 B 分别牺牲什么？B 需要什么兜底机制？</label>
+      <textarea id="q1" placeholder="写 2-4 句"></textarea>
+      <button type="button" onclick="checkQ1()">检查</button>
+      <div id="q1-fb" class="feedback"></div>
+    </div>
+    <div class="scenario" style="margin-top:12px;">
+      <p><strong>场景 2：</strong>load L 查询 SQ，发现两个 older store 都写同一地址：S1 更老，S2 离 L 更近；S2 数据已 ready。</p>
+      <label for="q2">问题：L 应该 forward 谁的数据？为什么？</label>
+      <input id="q2" autocomplete="off" placeholder="S1 或 S2 + 一句话">
+      <button type="button" onclick="checkQ2()">检查</button>
+      <div id="q2-fb" class="feedback"></div>
+    </div>
+    <div class="scenario" style="margin-top:12px;">
+      <p><strong>场景 3：</strong>一个 load 因 DCache miss 失败；另一个 load 因 older store 后来发现同地址而拿错值。</p>
+      <label for="q3">问题：这两种失败为什么恢复方式不同？</label>
+      <textarea id="q3" placeholder="写 2-4 句，提到 replay 和 redirect/flush"></textarea>
+      <button type="button" onclick="checkQ3()">检查</button>
+      <div id="q3-fb" class="feedback"></div>
+    </div>
+  </section>
+
+  <section>
+    <h2>十一、这节的总账</h2>
+    <div class="callout">
+      <p>LSQ 是乱序核里最像“风险管理系统”的部件：让 load 尽量早跑来换性能，让 store 尽量晚外露来保精确状态，再用 forwarding、依赖预测、RAW/RAR 检查、ReplayQueue、RedirectGenerator 去处理赌错的情况。</p>
+    </div>
+    <p>从现在开始，你看任何高性能核的 load/store 设计，都可以先问四个问题：load 会不会越过未知 older store？store-to-load forwarding 查多大范围？失败是 replay 还是 redirect？store 到底何时对外可见？</p>
+  </section>
+
+  <section>
+    <h2>课后阅读</h2>
+    <p>主读：<a href="https://docs.xiangshan.cc/projects/design/zh-cn/kunminghu-v3/memblock/LSU/LSQ/">香山 Kunminghu V3 LSQ 文档</a>、<a href="https://docs.xiangshan.cc/projects/design/zh-cn/kunminghu-v3/memblock/LSU/LSQ/StoreQueue/">StoreQueue 文档</a>、<a href="https://docs.xiangshan.cc/projects/design/zh-cn/kunminghu-v3/memblock/LSU/LSQ/LoadQueueRAW/">LoadQueueRAW 文档</a>、<a href="https://docs.xiangshan.cc/projects/design/zh-cn/kunminghu-v3/memblock/LSU/LSQ/LoadQueueReplay/">LoadQueueReplay 文档</a>。对照速查：<a href="../reference/0007-lsq-memory-ordering-replay.html">LSQ / Memory Ordering / Replay Reference</a>。</p>
+    <p class="foot">下一节建议讲 Execute / FunctionUnit / latency model：为什么不同 FU 的延迟、流水化、写回端口和 replay 路径会反过来影响 issue/select。</p>
+  </section>
+</main>
+<script>
+  function norm(s) { return s.toLowerCase().replace(/\s+/g, ' ').trim(); }
+  function checkQ1() {
+    const got = norm(document.getElementById('q1').value);
+    const a = got.includes('安全') || got.includes('保守') || got.includes('慢') || got.includes('等待');
+    const b = got.includes('快') || got.includes('性能') || got.includes('投机') || got.includes('mlp');
+    const guard = got.includes('replay') || got.includes('redirect') || got.includes('违例') || got.includes('raw') || got.includes('检测') || got.includes('恢复');
+    const fb = document.getElementById('q1-fb');
+    const ok = a && b && guard;
+    fb.className = ok ? 'feedback good' : 'feedback bad';
+    fb.textContent = ok ? '对。A 牺牲性能换安全；B 牺牲简单性换并行度，需要违例检测、replay/redirect 兜底。' : '答案要同时比较：A 保守但慢，B 快但投机，并说明 B 需要 RAW/违例检测和 replay/redirect。';
+  }
+  function checkQ2() {
+    const got = norm(document.getElementById('q2').value);
+    const ok = got.includes('s2') && (got.includes('近') || got.includes('最近') || got.includes('程序序') || got.includes('older') || got.includes('后写'));
+    const fb = document.getElementById('q2-fb');
+    fb.className = ok ? 'feedback good' : 'feedback bad';
+    fb.textContent = ok ? '对。load 看到的是顺序语义，应读取离自己最近的 older store，也就是 S2。' : '想顺序执行语义：同一地址多次 store 后，load 应读离它最近的 older store。';
+  }
+  function checkQ3() {
+    const got = norm(document.getElementById('q3').value);
+    const replay = got.includes('replay') || got.includes('重发') || got.includes('miss') || got.includes('资源') || got.includes('hint');
+    const redirect = got.includes('redirect') || got.includes('flush') || got.includes('冲刷') || got.includes('错误值') || got.includes('违例') || got.includes('污染');
+    const fb = document.getElementById('q3-fb');
+    const ok = replay && redirect;
+    fb.className = ok ? 'feedback good' : 'feedback bad';
+    fb.textContent = ok ? '对。miss 是资源/数据未到，可等待后重发；ordering violation 已产生错误值，常要冲刷年轻依赖链。' : '要区分：DCache miss 通常等资源再 replay；同地址 older store 违例可能让年轻路径拿错值，需要 redirect/flush。';
+  }
+</script>
+</body>
+</html>

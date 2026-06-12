@@ -1,0 +1,259 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Lesson 0005 - DataPath 与寄存器堆端口</title>
+  <style>
+    :root {
+      --ink:#20262a; --muted:#66727a; --line:#dbe1e5; --paper:#fbfaf7; --panel:#fff;
+      --accent:#1f6feb; --good:#1b7f4b; --warn:#9a5b13; --bad:#a23b3b; --code:#f3f5f6;
+    }
+    * { box-sizing:border-box; }
+    body { margin:0; color:var(--ink); background:var(--paper); font:16px/1.65 -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif; }
+    main { width:min(1120px, calc(100vw - 36px)); margin:38px auto 72px; }
+    h1,h2,h3 { line-height:1.18; margin:0; letter-spacing:0; }
+    h1 { font-size:36px; max-width:940px; }
+    h2 { font-size:23px; margin-top:40px; padding-top:24px; border-top:1px solid var(--line); }
+    h3 { font-size:17px; margin-top:18px; }
+    p { margin:10px 0 0; }
+    a { color:var(--accent); text-decoration-thickness:1px; text-underline-offset:3px; }
+    code { font-family:ui-monospace,SFMono-Regular,Menlo,monospace; font-size:.92em; background:var(--code); border-radius:4px; padding:1px 4px; }
+    pre { background:#172026; color:#eef6f8; padding:14px; border-radius:8px; overflow:auto; margin-top:14px; font-size:14px; line-height:1.5; }
+    .subtitle { color:var(--muted); max-width:880px; margin-top:10px; }
+    .meta { display:flex; flex-wrap:wrap; gap:8px; margin-top:18px; }
+    .pill { border:1px solid var(--line); border-radius:999px; padding:4px 10px; color:var(--muted); background:var(--panel); font-size:13px; }
+    .box,.quiz,.callout,.scenario { background:var(--panel); border:1px solid var(--line); border-radius:8px; padding:15px; }
+    .callout { border-left:4px solid var(--accent); }
+    .two { display:grid; grid-template-columns:1fr 1fr; gap:14px; margin-top:16px; }
+    .three { display:grid; grid-template-columns:repeat(3,1fr); gap:14px; margin-top:16px; }
+    .four { display:grid; grid-template-columns:repeat(4,1fr); gap:10px; margin-top:16px; }
+    table { width:100%; border-collapse:collapse; margin-top:14px; background:var(--panel); border:1px solid var(--line); }
+    th,td { text-align:left; vertical-align:top; padding:10px 12px; border-bottom:1px solid var(--line); }
+    th { color:var(--muted); font-size:13px; }
+    tr:last-child td { border-bottom:0; }
+    .stage { min-height:142px; background:var(--panel); border:1px solid var(--line); border-radius:8px; padding:12px; }
+    .stage b { display:block; }
+    .stage small { display:block; color:var(--muted); line-height:1.38; margin-top:6px; }
+    .ok { border-top:4px solid var(--good); }
+    .hot { border-top:4px solid var(--warn); }
+    .bad { border-top:4px solid var(--bad); }
+    label { display:block; margin-top:10px; }
+    textarea,input { width:100%; margin-top:8px; border:1px solid var(--line); border-radius:6px; padding:10px 11px; font:inherit; background:white; }
+    textarea { min-height:90px; resize:vertical; }
+    button { margin-top:10px; border:1px solid var(--ink); border-radius:6px; background:var(--ink); color:white; padding:9px 12px; font:inherit; cursor:pointer; }
+    .feedback { min-height:28px; margin-top:8px; color:var(--muted); }
+    .feedback.good { color:var(--good); }
+    .feedback.bad { color:var(--bad); }
+    details { margin-top:12px; background:var(--panel); border:1px solid var(--line); border-radius:8px; padding:12px 14px; }
+    summary { cursor:pointer; font-weight:700; }
+    .foot { color:var(--muted); font-size:14px; margin-top:20px; }
+    @media print {
+      body { background:#fff; } main { margin:0; width:100%; } a { color:inherit; text-decoration:none; }
+      button,input,textarea { display:none; } .box,.quiz,.callout,table,.stage,.scenario,details { break-inside:avoid; }
+    }
+    @media (max-width:940px) { .two,.three,.four { grid-template-columns:1fr; } }
+  </style>
+</head>
+<body>
+<main>
+  <header>
+    <h1>Lesson 0005: IssueQueue 选中了，不等于指令已经拿到操作数</h1>
+    <p class="subtitle">这一讲接在 wakeup/select 后面：IQ 只证明 uop “应该可以发射”，DataPath 还要真正拿到 RF/RegCache/PC/旁路数据。后读寄存器堆让 IQ 变轻，但把读写端口、bank、bypass 和 og0 cancel 变成新的核心压力。</p>
+    <div class="meta">
+      <span class="pill">预计 30-45 分钟</span>
+      <span class="pill">主题：DataPath / RF ports / Reg Cache</span>
+      <span class="pill">难度：中高+</span>
+    </div>
+  </header>
+
+  <section>
+    <h2>一、先接住上一讲：Issue 只是门票，不是执行成功证明</h2>
+    <p>第 4 讲里，IssueQueue 通过 ready、age、FU、写回冲突等条件选出 uop。但选出之后，它还没有真正拿到操作数。香山 DataPath 文档把 DataPath 放在发射之后、执行单元之前：它负责读取寄存器堆、构造立即数、做读写仲裁，并为进入 ExeUnit 准备操作数候选。</p>
+    <table>
+      <thead><tr><th>阶段</th><th>它证明什么</th><th>它不证明什么</th></tr></thead>
+      <tbody>
+        <tr><td>IssueQueue select</td><td>源操作数逻辑上 ready，FU/出口/未来写回资源大体可行。</td><td>不证明 RF 读口一定抢得到，也不证明最终 operand 已经在手。</td></tr>
+        <tr><td>DataPath OG0</td><td>这拍能不能拿到所需 RF/RegCache/PC 读资源。</td><td>不生成最终操作数，只发起读和仲裁。</td></tr>
+        <tr><td>DataPath OG1</td><td>拿到 RF/RegCache/PC 返回的备选数据。</td><td>最终选择仍可能在 BypassNetwork。</td></tr>
+        <tr><td>BypassNetwork</td><td>从 RF、RegCache、PC、执行旁路里选最终 operand。</td><td>不负责长期保存队列状态。</td></tr>
+      </tbody>
+    </table>
+  </section>
+
+  <section>
+    <h2>二、前读 RF vs 后读 RF：压力放在哪里</h2>
+    <p>乱序核有一个经典分岔：在 Rename 后就读寄存器并把值存进 IQ，还是在 Issue 后再读寄存器？</p>
+    <div class="two">
+      <div class="box">
+        <h3>前读寄存器堆</h3>
+        <p>Rename/Dispatch 附近读 RF，把操作数值一起放进 IQ。好处是 issue 后更快进入执行；坏处是 IQ entry 变宽，要存数据值，还要被 bypass 更新，面积和功耗很重。</p>
+      </div>
+      <div class="box">
+        <h3>后读寄存器堆</h3>
+        <p>IQ 只存 tag、ready、age、FU 等控制信息，issue 后到 DataPath 读 RF。好处是 IQ 轻；坏处是 issued uop 会集中争 RF 读口、bank、Reg Cache、bypass。</p>
+      </div>
+    </div>
+    <div class="callout">
+      <p><strong>总账：</strong>前读把压力放在 IQ 容量和数据更新上；后读把压力放在 DataPath 读口仲裁和 operand generation 上。KMHV3 这一路线更接近后读，所以第 5 讲自然接在 IQ 之后。</p>
+    </div>
+  </section>
+
+  <section>
+    <h2>三、为什么 RF 端口会很快爆炸</h2>
+    <p>假设一个周期 issue 8 条整数 uop，每条 2 个源操作数。最天真的设计是整数 RF 一拍提供 16 个读口。听起来很爽，但寄存器堆端口不是普通 wire：多端口 SRAM/寄存器阵列的面积、功耗、读写延迟和布线复杂度会快速上升。</p>
+    <pre><code>read demand ~= issued_uops × src_operands
+
+8 issued int uops × 2 src = 16 integer RF reads in one cycle
+
+如果再加 load address、store address、store data、branch compare、
+integer-to-fp convert、vector mask/vl/v0 等源，读口压力会跨多个 RF 扩散。</code></pre>
+    <p>所以 DataPath 不会简单承诺“issue 多少就一定读多少”。它会通过读仲裁器决定哪些 operand 请求本拍能拿到端口。只有一条指令的所有所需操作数都仲裁通过，它才算读仲裁成功。</p>
+  </section>
+
+  <section>
+    <h2>四、OG0 / OG1：为什么发射后还能 cancel</h2>
+    <p>香山 DataPath 文档里有一个很关键的点：OG0 做读写仲裁，仲裁失败会发生 <code>og0 cancel</code>，指令刷掉自身并向前级反馈发射失败或 block。也就是说，IQ 选择成功之后，仍可能因为 DataPath 资源不足而需要重新发射。</p>
+    <div class="four">
+      <div class="stage ok"><b>Issue</b><small>从 IQ 出队候选，但队列项不一定立刻最终清除。</small></div>
+      <div class="stage hot"><b>OG0</b><small>读口/写口仲裁。失败则 og0 cancel，通知消费者和 IQ。</small></div>
+      <div class="stage hot"><b>OG1</b><small>RF/RegCache/PC 数据返回，准备交给后续旁路选择。</small></div>
+      <div class="stage bad"><b>EXU</b><small>真正执行。访存/向量等可能更晚才能确认 success。</small></div>
+    </div>
+    <details>
+      <summary>为什么 IQ 不能选完就无条件删除 entry？</summary>
+      <p>因为 DataPath 或后级可能 block。标量确定性指令在确定进入执行后可以 success；访存、向量、不确定延迟路径可能要保持 uncertain，直到后面发回成功/重放/取消信息。</p>
+    </details>
+  </section>
+
+  <section>
+    <h2>五、读仲裁器：按 operand 而不是按指令看</h2>
+    <p>一个 issued uop 可能有 0、1、2、3 个需要 RF 的源操作数。有些源来自立即数，有些来自 PC，有些来自 Reg Cache，有些来自 bypass。DataPath 的读仲裁不是简单地给“指令”发许可证，而是对每个 operand 的 RF 读请求做仲裁。</p>
+    <table>
+      <thead><tr><th>源类型</th><th>是否占 RF 读口</th><th>例子</th></tr></thead>
+      <tbody>
+        <tr><td>reg</td><td>占对应 RF 读口</td><td><code>add x5, x1, x2</code> 的两个整数源。</td></tr>
+        <tr><td>imm</td><td>不占 RF 读口</td><td><code>addi x5, x1, 7</code> 的立即数源。</td></tr>
+        <tr><td>pc</td><td>读 PcTargetMem / PC 来源</td><td>AUIPC、branch target 相关源。</td></tr>
+        <tr><td>regcache</td><td>读 Reg Cache，不占主 RF 读口</td><td>近期整数/Load 写回值命中 RC。</td></tr>
+        <tr><td>bypass</td><td>走旁路选择</td><td>生产者结果还在执行/写回网络上。</td></tr>
+      </tbody>
+    </table>
+    <p>这给了硬件优化空间：减少真正发往 RF 的 operand 请求，比无脑增加 RF 端口更便宜。</p>
+  </section>
+
+  <section>
+    <h2>六、Reg Cache：不是普通 cache，而是 RF 端口压力阀</h2>
+    <p>香山 DataPath 文档里提到 DataPath 设置了整数寄存器堆缓存 Reg Cache，缓存整数 ExeUnit 和 Load ExeUnit 最近写回的数据。它的目标不是像 L1D 那样扩大容量，而是利用“刚写回的值很快会被依赖链消费”这个局部性，减少主 RF 读口和远距离 bypass 的压力。</p>
+    <div class="three">
+      <div class="box">
+        <h3>它缓存什么</h3>
+        <p>近期整数/Load 写回数据，尤其是短依赖链中马上要被读的值。</p>
+      </div>
+      <div class="box">
+        <h3>它省什么</h3>
+        <p>省主整数 RF 读口竞争，也可能缩短部分 operand 数据路径。</p>
+      </div>
+      <div class="box">
+        <h3>它花什么</h3>
+        <p>需要 tag/age/data 管理、写入策略、命中选择，以及和 bypass/RF 的优先级关系。</p>
+      </div>
+    </div>
+    <p>Reg Cache 的味道和很多高性能后端技巧类似：不是消灭复杂度，而是把最频繁、最贵、最热的一部分访问从主结构旁边挪出来。</p>
+  </section>
+
+  <section>
+    <h2>七、BypassNetwork：最终 operand 不一定来自 RF</h2>
+    <p>DataPath 文档中特别值得记的一句是：DataPath 拿到 RF、Reg Cache、PcTargetMem 里的备选数据，最终数据会在外部 BypassNetwork 里生成。也就是说，OG1 后面的 operand selection 仍要考虑旁路优先级。</p>
+    <pre><code>operand candidate sources:
+  - RF read data
+  - Reg Cache hit data
+  - PC / immediate-derived data
+  - EXU / writeback bypass data
+
+final operand = priority_select(bypass, regcache, rf, pc, imm, ...)</code></pre>
+    <p>为什么要这样？因为消费者可能在生产者写回 RF 前就被唤醒并发射。如果你等 RF 更新后再读，性能会慢；如果你读旧 RF 又不旁路，结果会错。BypassNetwork 就是把“逻辑 ready”和“物理数据抵达”对齐的关键网络。</p>
+  </section>
+
+  <section>
+    <h2>八、读写口和 bank：FUScheduler 里的 rp 字段在提醒你物理现实</h2>
+    <p>本地 KMHV3Scheduler 里，IssuePort 会带类似 <code>IntRD(0, 0)</code>、<code>IntWR(0, 1)</code> 这样的读写端口/优先级描述，并且配置了 <code>intRegfileBanks = 2</code>。这类信息的教学意义是：scheduler 不是只知道 FU 类型，它还必须感知 DataPath 资源。</p>
+    <table>
+      <thead><tr><th>抽象层</th><th>看起来像什么</th><th>物理后果</th></tr></thead>
+      <tbody>
+        <tr><td>算法视角</td><td>这条 uop 可以进某个 ALU port。</td><td>还要看它的两个源会读哪些 RF 端口/bank。</td></tr>
+        <tr><td>调度视角</td><td>IQ 出口选择一个 ready uop。</td><td>选择可能被未来写回冲突或读口压力限制。</td></tr>
+        <tr><td>DataPath 视角</td><td>多个 ExeUnit 同时要操作数。</td><td>RFReadArbiter 决定谁本拍能读，失败者 og0 cancel/reissue。</td></tr>
+      </tbody>
+    </table>
+  </section>
+
+  <section>
+    <h2>九、设计练习</h2>
+    <div class="scenario">
+      <p><strong>场景 1：</strong>本拍整数侧 issue 了 6 条 uop，每条都需要 2 个整数 RF 源；其中 4 个 operand 命中 Reg Cache，2 个 operand 是立即数，其余都要读 RF。</p>
+      <label for="q1">问题：本拍实际需要多少个整数 RF 读口？这个例子说明什么？</label>
+      <input id="q1" autocomplete="off" placeholder="数字 + 一句话">
+      <button type="button" onclick="checkQ1()">检查</button>
+      <div id="q1-fb" class="feedback"></div>
+    </div>
+    <div class="scenario" style="margin-top:12px;">
+      <p><strong>场景 2：</strong>一条 uop 在 IQ 中被选出，但 OG0 发现某个源操作数的 RF 读口仲裁失败。</p>
+      <label for="q2">问题：为什么不能让它继续进入 EXU？硬件应该怎么处理？</label>
+      <textarea id="q2" placeholder="写 1-3 句"></textarea>
+      <button type="button" onclick="checkQ2()">检查</button>
+      <div id="q2-fb" class="feedback"></div>
+    </div>
+    <div class="scenario" style="margin-top:12px;">
+      <p><strong>场景 3：</strong>你想提升 8-wide 后端的整数吞吐。方案 A：给整数 RF 加很多读口。方案 B：保持较少读口，但做 bank/port-aware scheduling、Reg Cache、bypass 优化。</p>
+      <label for="q3">问题：为什么方案 B 往往更像真实高频设计？</label>
+      <textarea id="q3" placeholder="写 2-4 句，提到面积、功耗或时序"></textarea>
+      <button type="button" onclick="checkQ3()">检查</button>
+      <div id="q3-fb" class="feedback"></div>
+    </div>
+  </section>
+
+  <section>
+    <h2>十、这节的总账</h2>
+    <div class="callout">
+      <p>后读 RF 把 IQ 从“宽数据仓库”变成“控制和依赖调度器”，这是好事；但它把瞬时操作数带宽问题推给 DataPath。DataPath 的本质是把有限 RF 端口、Reg Cache、PC、bypass、写回仲裁组织成一条能闭时序的 operand generation 机器。</p>
+    </div>
+    <p>你现在可以把第 3-5 讲连起来看：direct placement 决定 uop 进哪个等待区；IQ 决定何时发射；DataPath 决定发射后是否真正拿到操作数。每一层都在做“不要全局最优，做可闭时序的足够好”。</p>
+  </section>
+
+  <section>
+    <h2>课后阅读</h2>
+    <p>主读：<a href="https://docs.xiangshan.cc/projects/design/zh-cn/kunminghu-v3/backend/DataPath/DataPath/">香山 Kunminghu V3 DataPath 文档</a>，重点看整体功能、读写仲裁、读寄存器堆、读/写 Reg Cache、og0 cancel、向发射队列回应。对照速查：<a href="../reference/0005-datapath-register-file-ports.html">DataPath / RF Ports Reference</a>。</p>
+    <p class="foot">下一节建议讲 Commit / Redirect：为什么乱序核心最后必须回到顺序提交，以及 redirect 恢复为什么是性能和正确性的共同中心。</p>
+  </section>
+</main>
+<script>
+  function norm(s) { return s.toLowerCase().replace(/\s+/g, ' ').trim(); }
+  function checkQ1() {
+    const got = norm(document.getElementById('q1').value);
+    const fb = document.getElementById('q1-fb');
+    const ok = got.includes('6') && (got.includes('reg') || got.includes('rf') || got.includes('读口') || got.includes('cache') || got.includes('立即'));
+    fb.className = ok ? 'feedback good' : 'feedback bad';
+    fb.textContent = ok ? '对。6×2=12 个源，4 个走 Reg Cache，2 个是立即数，剩 6 个要读 RF。' : '先算总源数 6×2=12，再减去 4 个 Reg Cache 命中和 2 个立即数。';
+  }
+  function checkQ2() {
+    const got = norm(document.getElementById('q2').value);
+    const hasNoData = got.includes('操作数') || got.includes('数据') || got.includes('读口') || got.includes('rf');
+    const hasCancel = got.includes('cancel') || got.includes('取消') || got.includes('重发') || got.includes('reissue') || got.includes('block');
+    const fb = document.getElementById('q2-fb');
+    const ok = hasNoData && hasCancel;
+    fb.className = ok ? 'feedback good' : 'feedback bad';
+    fb.textContent = ok ? '对。没拿到 operand 不能进入 EXU，应 og0 cancel/block 并让 IQ 重新发射。' : '要击中两点：没有完整操作数不能执行；应取消/反馈 block/保留或重发 IQ entry。';
+  }
+  function checkQ3() {
+    const got = norm(document.getElementById('q3').value);
+    const physical = got.includes('面积') || got.includes('功耗') || got.includes('时序') || got.includes('频率') || got.includes('端口') || got.includes('bank');
+    const smarter = got.includes('cache') || got.includes('bypass') || got.includes('调度') || got.includes('仲裁') || got.includes('aware') || got.includes('局部');
+    const fb = document.getElementById('q3-fb');
+    const ok = physical && smarter;
+    fb.className = ok ? 'feedback good' : 'feedback bad';
+    fb.textContent = ok ? '对。真实设计常用调度感知、Reg Cache、bypass 和仲裁来避免主 RF 端口爆炸。' : '答案要提到：大量 RF 端口会伤面积/功耗/时序；更真实的做法是调度感知、Reg Cache、bypass、bank 化。';
+  }
+</script>
+</body>
+</html>

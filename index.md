@@ -1,0 +1,53 @@
+---
+layout: default
+title: OOO Midcore Course
+---
+
+# OOO Midcore Course
+
+这是一组面向乱序多发射处理器后端的概念课程，重点关注 XiangShan Kunminghu V3、XS-GEM5 配置锚点，以及高性能设计在时序、面积、功耗约束下的关键权衡。
+
+课程适合从后端流水线的整体地图开始读，然后逐步进入 Rename、IssueQueue、DataPath、ROB/Commit、LSQ 等模块。每一讲都是独立 HTML 页面，可以直接在浏览器中打开。
+
+## Lessons
+
+1. [OOO Core Backend Map](lessons/0001-ooo-core-backend-map.html)  
+   Decode、Rename、Issue、Execute、Writeback、Commit 的整体地图。
+
+2. [Rename and Physical Registers](lessons/0002-rename-physical-registers.html)  
+   RAT、FreeList、物理寄存器、RAW/WAR/WAW、move elimination。
+
+3. [Direct Placement without Dispatch Stage](lessons/0003-direct-placement-without-dispatch-stage.html)  
+   KMHV3 删除独立 Dispatch stage 后，ROB/IQ/LSQ 入队与资源检查如何前移。
+
+4. [IssueQueue Wakeup and Select](lessons/0004-issuequeue-wakeup-select.html)  
+   ready、age matrix、wakeup/select、推测唤醒、未来写回冲突。
+
+5. [DataPath and Register File Ports](lessons/0005-datapath-register-file-ports.html)  
+   后读寄存器堆、OG0/OG1、读写口仲裁、Reg Cache、BypassNetwork。
+
+6. [ROB, Commit, and Redirect](lessons/0006-rob-commit-redirect.html)  
+   顺序提交、精确异常、物理寄存器释放、redirect、snapshot/walk 恢复。
+
+7. [LSQ, Memory Ordering, and Replay](lessons/0007-lsq-memory-ordering-replay.html)  
+   LoadQueue、StoreQueue、store-to-load forwarding、RAW violation、LoadQueueReplay。
+
+## Reference Sheets
+
+- [Pipeline reference](reference/0001-ooo-backend-map.html)
+- [XS-GEM5 code map](reference/0002-xs-gem5-code-map.html)
+- [Direct placement tradeoffs](reference/0003-direct-placement-tradeoffs.html)
+- [IssueQueue wakeup/select](reference/0004-issuequeue-wakeup-select.html)
+- [DataPath / RF ports](reference/0005-datapath-register-file-ports.html)
+- [ROB / Commit / Redirect](reference/0006-rob-commit-redirect.html)
+- [LSQ / Memory Ordering / Replay](reference/0007-lsq-memory-ordering-replay.html)
+
+## Source Notes
+
+- [Mission](MISSION.md)
+- [Resources](RESOURCES.md)
+- [Learning records](learning-records/)
+
+## Deployment
+
+For GitHub Pages, enable Pages for this repository and choose the `main` branch root as the source. GitHub Pages will render this `index.md` as the course landing page, while lesson and reference HTML files are served as static pages.

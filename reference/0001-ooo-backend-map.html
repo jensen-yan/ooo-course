@@ -1,0 +1,157 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>OOO Backend Map</title>
+  <style>
+    :root {
+      --ink: #1f2528;
+      --muted: #647076;
+      --line: #d9e0e3;
+      --paper: #fbfaf7;
+      --panel: #ffffff;
+      --accent: #1f6feb;
+      --green: #217a51;
+      --orange: #9a5b13;
+      --red: #a23b3b;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      color: var(--ink);
+      background: var(--paper);
+      font: 16px/1.6 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+    }
+    main {
+      width: min(1080px, calc(100vw - 36px));
+      margin: 40px auto 64px;
+    }
+    h1, h2, h3 { line-height: 1.2; margin: 0; }
+    h1 { font-size: 34px; letter-spacing: 0; }
+    h2 { font-size: 22px; margin-top: 36px; border-top: 1px solid var(--line); padding-top: 22px; }
+    h3 { font-size: 17px; margin-top: 18px; }
+    p { margin: 10px 0 0; }
+    a { color: var(--accent); text-decoration-thickness: 1px; text-underline-offset: 3px; }
+    code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 0.92em; }
+    .subtitle { color: var(--muted); max-width: 760px; margin-top: 10px; }
+    .map {
+      display: grid;
+      grid-template-columns: repeat(8, minmax(96px, 1fr));
+      gap: 8px;
+      margin-top: 24px;
+    }
+    .stage {
+      background: var(--panel);
+      border: 1px solid var(--line);
+      border-radius: 8px;
+      padding: 12px;
+      min-height: 118px;
+    }
+    .stage b { display: block; font-size: 15px; }
+    .stage small { color: var(--muted); display: block; margin-top: 6px; line-height: 1.35; }
+    .inorder { border-top: 4px solid var(--green); }
+    .ooo { border-top: 4px solid var(--orange); }
+    .precise { border-top: 4px solid var(--red); }
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      margin-top: 14px;
+      background: var(--panel);
+      border: 1px solid var(--line);
+    }
+    th, td { text-align: left; vertical-align: top; border-bottom: 1px solid var(--line); padding: 10px 12px; }
+    th { font-size: 13px; color: var(--muted); font-weight: 700; }
+    tr:last-child td { border-bottom: 0; }
+    .rule {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 14px;
+      margin-top: 16px;
+    }
+    .box {
+      background: var(--panel);
+      border: 1px solid var(--line);
+      border-radius: 8px;
+      padding: 14px;
+    }
+    .box strong { color: var(--ink); }
+    .tag { display: inline-block; color: var(--muted); font-size: 12px; border: 1px solid var(--line); border-radius: 999px; padding: 2px 8px; margin-right: 6px; }
+    @media print {
+      body { background: white; }
+      main { margin: 0; width: 100%; }
+      a { color: inherit; text-decoration: none; }
+      .stage, table, .box { break-inside: avoid; }
+    }
+    @media (max-width: 850px) {
+      .map { grid-template-columns: repeat(2, 1fr); }
+      .rule { grid-template-columns: 1fr; }
+    }
+  </style>
+</head>
+<body>
+<main>
+  <header>
+    <h1>乱序后端地图：一条指令怎么穿过机器</h1>
+    <p class="subtitle">这张速查页压缩第一节课的核心：哪些动作顺序推进，哪里开始乱序，哪里恢复精确状态，以及每个动作主要受什么硬件约束。注意：KMHV3 已删除独立 Dispatch 流水级；这里的 Dispatch 指“分派/入队动作”。</p>
+  </header>
+
+  <section class="map" aria-label="OOO backend pipeline">
+    <div class="stage inorder"><b>Decode</b><small>把指令翻译成 uop，标出 FU 类型、源/目的寄存器、立即数、复杂拆分和融合机会。</small></div>
+    <div class="stage inorder"><b>Rename</b><small>逻辑寄存器映射到物理寄存器，分配 ROB/物理寄存器，消除 WAR/WAW。</small></div>
+    <div class="stage inorder"><b>Dispatch action</b><small>按程序顺序进入 ROB/LSQ/IQ。KMHV3 没有独立 Dispatch 级，但入队和资源检查动作仍存在。</small></div>
+    <div class="stage ooo"><b>Issue</b><small>第一处真正乱序。ready 的 uop 被按年龄/端口/FU 可用性选出。</small></div>
+    <div class="stage ooo"><b>DataPath / OG</b><small>发射后读寄存器堆，做读写仲裁，准备操作数，接旁路和 Reg Cache。</small></div>
+    <div class="stage ooo"><b>Execute</b><small>进入 ALU、BRU、LSU、FPU、Vector 等 FU；不同 FU 有不同延迟和忙碌规则。</small></div>
+    <div class="stage ooo"><b>Writeback</b><small>写回结果、唤醒消费者、更新 ready bit；写口/旁路网络会变成时序和面积压力。</small></div>
+    <div class="stage precise"><b>Commit</b><small>按程序顺序退休，释放旧物理寄存器，处理异常/中断/flush，保证精确状态。</small></div>
+  </section>
+
+  <section>
+    <h2>阶段速查</h2>
+    <table>
+      <thead>
+        <tr><th>阶段</th><th>它回答的问题</th><th>主要结构</th><th>典型瓶颈</th></tr>
+      </thead>
+      <tbody>
+        <tr><td>Decode</td><td>这条指令要做什么？</td><td>译码表、复杂译码器、FusionDecoder</td><td>译码宽度、复杂拆分、前端供给、融合逻辑时序</td></tr>
+        <tr><td>Rename</td><td>它读/写哪些物理寄存器？</td><td>RAT、FreeList、RAB、ROB index 分配</td><td>多端口映射表、旁路重命名、快照/恢复、move 消除引用计数</td></tr>
+        <tr><td>Dispatch action</td><td>它进哪个等待区？</td><td>ROB、LSQ、IssueQueue、BusyTable</td><td>队列满、负载均衡、当拍选择逻辑、反压传播；若做成独立级，还会增加一级 flush penalty</td></tr>
+        <tr><td>Issue</td><td>它现在可以执行吗？</td><td>分布式 IQ、年龄矩阵、wakeup/select、FU busy table</td><td>广播扇出、年龄选择、写回冲突预测、IQ 面积</td></tr>
+        <tr><td>DataPath</td><td>操作数从哪里来？</td><td>寄存器堆、读写仲裁器、Reg Cache、BypassNetwork</td><td>读写口数量、端口仲裁、旁路延迟、寄存器堆能耗</td></tr>
+        <tr><td>Execute</td><td>结果和重定向何时产生？</td><td>ExeUnit、FunctionUnit、LSU、branch/CSR/fence 单元</td><td>FU 延迟混合、非确定延迟、分支/访存违例恢复</td></tr>
+        <tr><td>Writeback</td><td>谁被唤醒？结果写哪里？</td><td>写回端口、scoreboard/busy table、依赖图</td><td>写口冲突、唤醒广播、旁路覆盖范围</td></tr>
+        <tr><td>Commit</td><td>能否正式改变架构状态？</td><td>ROB、提交 RAT、异常/flush/redirect 逻辑</td><td>commit 宽度、精确异常、ROB walk、寄存器释放带宽</td></tr>
+      </tbody>
+    </table>
+  </section>
+
+  <section>
+    <h2>三条设计规则</h2>
+    <div class="rule">
+      <div class="box">
+        <span class="tag">性能</span><span class="tag">窗口</span>
+        <p><strong>IPC 不是单个宽度决定的。</strong>近似看，吞吐受前端供给、rename/direct placement、issue/FU、writeback、commit、LSQ、分支恢复、cache miss 共同限制。一个动作加宽，如果下游不能接住，只会制造反压。</p>
+      </div>
+      <div class="box">
+        <span class="tag">时序</span><span class="tag">面积</span>
+        <p><strong>大结构往往不是线性变贵。</strong>IQ 年龄矩阵、wakeup 广播、寄存器堆端口、旁路网络、LSQ 违例检查都会随宽度和窗口扩张快速变难，最终可能牺牲频率。</p>
+      </div>
+      <div class="box">
+        <span class="tag">正确性</span><span class="tag">恢复</span>
+        <p><strong>乱序执行，顺序提交。</strong>Rename 到 Writeback 可以激进投机；Commit 必须恢复程序顺序，保证异常、flush、分支错误、访存违例之后仍能回到精确状态。</p>
+      </div>
+      <div class="box">
+        <span class="tag">midcore</span><span class="tag">Pareto</span>
+        <p><strong>midcore 是折中点，不是低端同义词。</strong>它通常保留乱序和投机的关键机制，但在宽度、ROB/IQ、寄存器堆端口、旁路范围上做节制，以换取更好的面积/功耗/频率平衡。</p>
+      </div>
+    </div>
+  </section>
+
+  <section>
+    <h2>主引用</h2>
+    <p>香山 V3 后端总览、CtrlBlock、IssueQueue、DataPath、ExuUnit；gem5 O3CPU 文档；本地 XS-GEM5 代码。具体入口见 <a href="./0002-xs-gem5-code-map.html">XS-GEM5 代码地图</a>。</p>
+  </section>
+</main>
+</body>
+</html>

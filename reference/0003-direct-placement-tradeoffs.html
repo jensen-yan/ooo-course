@@ -1,0 +1,92 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Direct Placement Tradeoffs</title>
+  <style>
+    :root {
+      --ink:#20262a; --muted:#66727a; --line:#dbe1e5; --paper:#fbfaf7; --panel:#fff;
+      --accent:#1f6feb; --green:#1b7f4b; --orange:#9a5b13; --red:#a23b3b; --code:#f3f5f6;
+    }
+    * { box-sizing:border-box; }
+    body { margin:0; background:var(--paper); color:var(--ink); font:16px/1.6 -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif; }
+    main { width:min(1080px, calc(100vw - 36px)); margin:40px auto 64px; }
+    h1,h2,h3 { line-height:1.18; margin:0; letter-spacing:0; }
+    h1 { font-size:34px; max-width:860px; }
+    h2 { font-size:22px; margin-top:34px; padding-top:22px; border-top:1px solid var(--line); }
+    h3 { font-size:17px; margin-top:18px; }
+    p { margin:10px 0 0; }
+    a { color:var(--accent); text-decoration-thickness:1px; text-underline-offset:3px; }
+    code { font-family:ui-monospace,SFMono-Regular,Menlo,monospace; font-size:.92em; background:var(--code); border-radius:4px; padding:1px 4px; }
+    .subtitle { color:var(--muted); max-width:820px; margin-top:10px; }
+    table { width:100%; border-collapse:collapse; margin-top:14px; background:var(--panel); border:1px solid var(--line); }
+    th,td { text-align:left; vertical-align:top; padding:10px 12px; border-bottom:1px solid var(--line); }
+    th { color:var(--muted); font-size:13px; }
+    tr:last-child td { border-bottom:0; }
+    .grid { display:grid; grid-template-columns:repeat(3,1fr); gap:12px; margin-top:16px; }
+    .box { background:var(--panel); border:1px solid var(--line); border-radius:8px; padding:14px; }
+    .box b { display:block; }
+    .good { border-top:4px solid var(--green); }
+    .warn { border-top:4px solid var(--orange); }
+    .bad { border-top:4px solid var(--red); }
+    @media print { body{background:#fff;} main{width:100%; margin:0;} a{color:inherit; text-decoration:none;} table,.box{break-inside:avoid;} }
+    @media (max-width:880px) { .grid { grid-template-columns:1fr; } }
+  </style>
+</head>
+<body>
+<main>
+  <header>
+    <h1>KMHV3 Direct Placement 速查：删除 Dispatch 级后，复杂度搬到哪里</h1>
+    <p class="subtitle">这里的核心分层是：分派动作仍存在，独立 Dispatch stage / dispatchQueue 被删除。收益是少一级流水、少一拍 flush penalty、少一层缓冲面积；代价是 Rename-to-IQ 路径上的资源检查和放置决策更紧。</p>
+  </header>
+
+  <section>
+    <h2>一句话模型</h2>
+    <p><strong>旧式两步：</strong>Rename 产生带物理寄存器和 ROB identity 的 uop，先进入 dispatchQueue，再由后续逻辑送入 IQ。</p>
+    <p><strong>KMHV3 方向：</strong>Rename 后更直接地做资源检查、IQ 选择和入队准备，让 uop 尽快进入真正的乱序等待区。</p>
+  </section>
+
+  <section>
+    <h2>四个不能混淆的问题</h2>
+    <table>
+      <thead><tr><th>问题</th><th>正确性要求</th><th>性能策略</th><th>时序风险</th></tr></thead>
+      <tbody>
+        <tr><td>本拍能接收几条？</td><td>必须是程序序的前缀，不能跳过中间一条制造状态洞。</td><td>最大化前缀长度。</td><td>同时检查 ROB、LSQ、IQ、物理寄存器。</td></tr>
+        <tr><td>每条进哪个 IQ？</td><td>必须支持 uop 的 FU 类型和操作数读写需求。</td><td>负载均衡，避免局部 IQ 或 FU 出口拥塞。</td><td>8 条 uop 对多个 IQ 做全局最优选择会太慢。</td></tr>
+        <tr><td>何时反压 Rename？</td><td>任何必需资源不足都要阻塞，否则状态不可恢复。</td><td>用水位/保守余量减少来回抖动。</td><td>过精确的 free-space 预测路径太长。</td></tr>
+        <tr><td>如何减少 flush penalty？</td><td>错误路径状态必须能被快速取消。</td><td>少一级中间 stage，少一拍错路停留。</td><td>删除 stage 后别把关键路径拉长到降频。</td></tr>
+      </tbody>
+    </table>
+  </section>
+
+  <section>
+    <h2>LSQ timing correction</h2>
+    <p>Load/store 不是 issue 后才进入 LSQ。它们在进入乱序等待结构前就需要有 LQ/SQ 顺序身份，因为 load/store 的年龄、地址检查、违例恢复、重放、提交约束都依赖这个顺序身份。Issue 只是从 IQ 中选出它们去执行地址生成或访存流水。</p>
+  </section>
+
+  <section>
+    <h2>常见时序技巧</h2>
+    <div class="grid">
+      <div class="box good"><b>先分类型，再小范围选择</b><p>先按 int/load/store/fp/vector 粗分，避免所有 uop 和所有 IQ 做全连接匹配。</p></div>
+      <div class="box good"><b>用计数和 mask，不做排序</b><p>保留每组 IQ occupancy、出口占用、ready headroom，用 one-hot/priority mask 决策。</p></div>
+      <div class="box good"><b>前缀接受</b><p>8 条里能接收前 N 条就接收前 N 条，不为了年轻指令绕过年老指令。</p></div>
+      <div class="box warn"><b>公平性近似</b><p>Round-robin / least-loaded 不一定全局最优，但更容易收敛到可闭时序的硬件。</p></div>
+      <div class="box warn"><b>保守水位</b><p>宁可偶尔早停一拍，也不要在临界路径上算出“刚好还能塞”的复杂证明。</p></div>
+      <div class="box bad"><b>避免全局最优</b><p>全排序、全比较、跨所有 IQ 的精确二分图匹配，通常不是高频后端里的好路径。</p></div>
+    </div>
+  </section>
+
+  <section>
+    <h2>KMHV3 本地锚点</h2>
+    <table>
+      <thead><tr><th>锚点</th><th>说明</th></tr></thead>
+      <tbody>
+        <tr><td><a href="file:///Users/yanyue/workspace/cursor-test/GEM5/configs/example/kmhv3.py"><code>configs/example/kmhv3.py</code></a></td><td><code>decodeWidth = 8</code>, <code>renameWidth = 8</code>, <code>enableDispatchStage = False</code>, <code>numROBEntries = 352</code>, <code>commitWidth = 8</code>, <code>squashWidth = 8</code>.</td></tr>
+        <tr><td><a href="file:///Users/yanyue/workspace/cursor-test/GEM5/configs/common/FUScheduler.py"><code>configs/common/FUScheduler.py</code></a></td><td><code>KMHV3Scheduler</code> 中有 6 个整数 IQ、3 个 load IQ、2 个 store-address IQ、2 个 store-data IQ、4 个 FP IQ、1 个 vector IQ。</td></tr>
+      </tbody>
+    </table>
+  </section>
+</main>
+</body>
+</html>

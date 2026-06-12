@@ -1,0 +1,110 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>XS-GEM5 Code Map</title>
+  <style>
+    :root { --ink:#20262a; --muted:#66727a; --line:#dbe1e5; --paper:#fbfaf7; --panel:#fff; --accent:#1f6feb; }
+    * { box-sizing: border-box; }
+    body { margin:0; background:var(--paper); color:var(--ink); font:16px/1.6 -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif; }
+    main { width:min(1040px, calc(100vw - 36px)); margin:40px auto 64px; }
+    h1 { font-size:34px; line-height:1.15; margin:0; letter-spacing:0; }
+    h2 { font-size:22px; margin:34px 0 10px; border-top:1px solid var(--line); padding-top:22px; }
+    p { margin:10px 0 0; }
+    a { color:var(--accent); text-decoration-thickness:1px; text-underline-offset:3px; }
+    code { font-family:ui-monospace,SFMono-Regular,Menlo,monospace; font-size:.9em; }
+    table { width:100%; border-collapse:collapse; margin-top:14px; background:var(--panel); border:1px solid var(--line); }
+    th,td { text-align:left; vertical-align:top; padding:10px 12px; border-bottom:1px solid var(--line); }
+    th { color:var(--muted); font-size:13px; }
+    tr:last-child td { border-bottom:0; }
+    .subtitle { color:var(--muted); max-width:780px; }
+    .note { background:var(--panel); border:1px solid var(--line); border-radius:8px; padding:14px; margin-top:16px; }
+    @media print { body{background:#fff;} main{width:100%; margin:0;} a{color:inherit;text-decoration:none;} table,.note{break-inside:avoid;} }
+  </style>
+</head>
+<body>
+<main>
+  <header>
+    <h1>XS-GEM5 代码地图：从概念追到文件</h1>
+    <p class="subtitle">这不是阅读顺序的全部，而是第一批锚点。每次学一个概念，都应该回到这里找模型代码。</p>
+  </header>
+
+  <section>
+    <h2>仓库级入口</h2>
+    <table>
+      <thead><tr><th>文件</th><th>用途</th><th>读的时候问什么</th></tr></thead>
+      <tbody>
+        <tr>
+          <td><a href="file:///Users/yanyue/workspace/cursor-test/GEM5/README.md"><code>README.md</code></a></td>
+          <td>XS-GEM5 定位、Kunminghu V2/V3 配置变体、校准目标。</td>
+          <td>这个模型追求 RTL 对齐还是 ideal/perf？哪些 knob 是性能模型，不是 RTL 原样？</td>
+        </tr>
+        <tr>
+          <td><a href="file:///Users/yanyue/workspace/cursor-test/GEM5/ARCHITECTURE.md"><code>ARCHITECTURE.md</code></a></td>
+          <td>仓库结构总览。</td>
+          <td>O3、frontend、cache、configs 的边界怎么分？</td>
+        </tr>
+        <tr>
+          <td><a href="file:///Users/yanyue/workspace/cursor-test/GEM5/configs/common/xiangshan.py"><code>configs/common/xiangshan.py</code></a></td>
+          <td>把 XiangshanCore 绑定到 RiscvO3CPU 和 KunminghuScheduler；定义 ECore 变体。</td>
+          <td>某次实验用的是大核、ECore，还是 ideal/perf 配置？</td>
+        </tr>
+        <tr>
+          <td><a href="file:///Users/yanyue/workspace/cursor-test/GEM5/configs/example/kmhv3.py"><code>configs/example/kmhv3.py</code></a></td>
+          <td>当前 KMHV3 配置入口。</td>
+          <td><code>enableDispatchStage = False</code>：没有独立 Dispatch 流水级；分派动作被吸收到 Rename/IEW 路径和 scheduler readiness 中。</td>
+        </tr>
+      </tbody>
+    </table>
+  </section>
+
+  <section>
+    <h2>参数和结构</h2>
+    <table>
+      <thead><tr><th>文件</th><th>对应概念</th><th>重点字段/函数</th></tr></thead>
+      <tbody>
+        <tr>
+          <td><a href="file:///Users/yanyue/workspace/cursor-test/GEM5/src/cpu/o3/BaseO3CPU.py"><code>src/cpu/o3/BaseO3CPU.py</code></a></td>
+          <td>宽度、队列、物理寄存器、ROB/LSQ、延迟。</td>
+          <td><code>fetchWidth</code>, <code>decodeWidth</code>, <code>renameWidth</code>, <code>wbWidth</code>, <code>commitWidth</code>, <code>numROBEntries</code>, <code>LQEntries</code>, <code>SQEntries</code>, <code>numPhys*</code>, <code>RobCompressPolicy</code>.</td>
+        </tr>
+        <tr>
+          <td><a href="file:///Users/yanyue/workspace/cursor-test/GEM5/configs/common/FUScheduler.py"><code>configs/common/FUScheduler.py</code></a></td>
+          <td>分布式 IQ、FU 端口、读写端口绑定、V2/V3/ideal scheduler。</td>
+          <td><code>KunminghuScheduler</code>, <code>KMHV3Scheduler</code>, <code>IssueQue</code>, <code>IssuePort</code>, <code>specWakeupNetwork</code>, <code>enableMainRdpOpt</code>.</td>
+        </tr>
+        <tr>
+          <td><a href="file:///Users/yanyue/workspace/cursor-test/GEM5/src/cpu/o3/FuncScheduler.py"><code>src/cpu/o3/FuncScheduler.py</code></a></td>
+          <td>scheduler/IQ/FU 的 Python SimObject 定义。</td>
+          <td>IssueQueue 和 IssuePort 参数如何进入 C++ 模型？</td>
+        </tr>
+      </tbody>
+    </table>
+  </section>
+
+  <section>
+    <h2>流水线实现</h2>
+    <table>
+      <thead><tr><th>阶段</th><th>XS-GEM5 文件</th><th>第一眼看哪里</th></tr></thead>
+      <tbody>
+        <tr><td>Decode</td><td><a href="file:///Users/yanyue/workspace/cursor-test/GEM5/src/cpu/o3/decode.cc"><code>decode.cc</code></a></td><td><code>Decode::tick()</code>, 从 fetch queue 往 rename 送指令。</td></tr>
+        <tr><td>Rename</td><td><a href="file:///Users/yanyue/workspace/cursor-test/GEM5/src/cpu/o3/rename.cc"><code>rename.cc</code></a>, <a href="file:///Users/yanyue/workspace/cursor-test/GEM5/src/cpu/o3/rename_map.cc"><code>rename_map.cc</code></a>, <a href="file:///Users/yanyue/workspace/cursor-test/GEM5/src/cpu/o3/free_list.cc"><code>free_list.cc</code></a></td><td>free-list allocation, map update, move elimination / constant folding bypass, stall conditions.</td></tr>
+        <tr><td>Direct placement / IEW</td><td><a href="file:///Users/yanyue/workspace/cursor-test/GEM5/src/cpu/o3/iew.cc"><code>iew.cc</code></a></td><td><code>dispatchInstFromRename()</code>: conceptual dispatch action remains here as LSQ/IQ/full checks, <code>scheduler-&gt;ready()</code>, <code>instQueue.insert()</code>; KMHV3 does not model it as a separate pipeline stage.</td></tr>
+        <tr><td>Issue</td><td><a href="file:///Users/yanyue/workspace/cursor-test/GEM5/src/cpu/o3/issue_queue.cc"><code>issue_queue.cc</code></a>, <a href="file:///Users/yanyue/workspace/cursor-test/GEM5/src/cpu/o3/inst_queue.cc"><code>inst_queue.cc</code></a></td><td>ready check, dependency graph, speculative wakeup, RF port arbitration.</td></tr>
+        <tr><td>LSQ</td><td><a href="file:///Users/yanyue/workspace/cursor-test/GEM5/src/cpu/o3/lsq.cc"><code>lsq.cc</code></a>, <a href="file:///Users/yanyue/workspace/cursor-test/GEM5/src/cpu/o3/lsq_unit.cc"><code>lsq_unit.cc</code></a></td><td>load/store insertion, alias checks, replay, memory-order violation.</td></tr>
+        <tr><td>Writeback</td><td><a href="file:///Users/yanyue/workspace/cursor-test/GEM5/src/cpu/o3/iew.cc"><code>iew.cc</code></a></td><td><code>writebackInsts()</code>: scheduler wakeup, IQ wake dependents, scoreboard set ready.</td></tr>
+        <tr><td>ROB / Commit</td><td><a href="file:///Users/yanyue/workspace/cursor-test/GEM5/src/cpu/o3/rob.cc"><code>rob.cc</code></a>, <a href="file:///Users/yanyue/workspace/cursor-test/GEM5/src/cpu/o3/commit.cc"><code>commit.cc</code></a></td><td>ROB entry lifetime, commit width, squash/rollback, precise exception.</td></tr>
+      </tbody>
+    </table>
+  </section>
+
+  <section>
+    <h2>关键提醒</h2>
+    <div class="note">
+      <p><strong>XS-GEM5 是性能模型，不是 RTL 源码。</strong>它会保留与 Kunminghu 对齐的关键结构和延迟，但某些参数可能是模型 knob、理想化配置或仍在跟随 RTL 演进。例如 <code>BaseO3CPU.py</code> 提供 <code>enableDispatchStage</code> 这个通用开关，而当前 <code>kmhv3.py</code> 把它关掉。看到参数不同，优先问“这份代码正在模拟哪个配置和目标”。</p>
+    </div>
+  </section>
+</main>
+</body>
+</html>
