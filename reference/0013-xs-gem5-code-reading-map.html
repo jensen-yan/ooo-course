@@ -1,0 +1,42 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>XS-GEM5 Code Reading Map</title>
+  <style>
+    :root{--ink:#20262a;--muted:#66727a;--line:#dbe1e5;--paper:#fbfaf7;--panel:#fff;--accent:#1f6feb;--code:#f3f5f6}
+    *{box-sizing:border-box} body{margin:0;background:var(--paper);color:var(--ink);font:16px/1.6 -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif}
+    main{width:min(1080px,calc(100vw - 36px));margin:40px auto 64px} h1,h2{line-height:1.18;margin:0} h1{font-size:34px}.subtitle{color:var(--muted);max-width:860px;margin-top:10px} h2{font-size:22px;margin-top:34px;padding-top:22px;border-top:1px solid var(--line)}
+    code{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;background:var(--code);border-radius:4px;padding:1px 4px} table{width:100%;border-collapse:collapse;margin-top:14px;background:var(--panel);border:1px solid var(--line)} th,td{text-align:left;vertical-align:top;padding:10px 12px;border-bottom:1px solid var(--line)} th{color:var(--muted);font-size:13px}
+  </style>
+</head>
+<body>
+<main>
+  <header><h1>XS-GEM5 代码阅读地图</h1><p class="subtitle">先读配置和参数，再读流动路径；先抓瓶颈模型，再进 C++ 细节。</p></header>
+  <section>
+    <h2>阅读顺序</h2>
+    <table>
+      <thead><tr><th>文件</th><th>先看什么</th></tr></thead>
+      <tbody>
+        <tr><td><code>configs/example/kmhv3.py</code></td><td>fetch/decode/rename/commit/ROB/LSQ/PRF 参数。</td></tr>
+        <tr><td><code>configs/common/FUScheduler.py</code></td><td>IQ、IssuePort、FU、读写端口绑定。</td></tr>
+        <tr><td><code>src/cpu/o3/BaseO3CPU.py</code></td><td>O3CPU 全部可调参数的默认语义。</td></tr>
+        <tr><td><code>src/cpu/FuncUnit.py</code></td><td><code>opLat</code> 和 <code>pipelined</code>。</td></tr>
+        <tr><td><code>src/cpu/o3/*.cc</code></td><td>在有问题时再深入 rename/iew/commit/lsq。</td></tr>
+      </tbody>
+    </table>
+  </section>
+  <section>
+    <h2>读代码时不要做什么</h2>
+    <table>
+      <tbody>
+        <tr><td>不要一开始追所有 C++ call stack。</td><td>先问参数在模拟哪个硬件瓶颈。</td></tr>
+        <tr><td>不要把 GEM5 字段当 RTL 真相。</td><td>它是性能模型，和 RTL 文档互相校准。</td></tr>
+        <tr><td>不要只看宽度。</td><td>要同时看容量、延迟、恢复宽度和端口冲突。</td></tr>
+      </tbody>
+    </table>
+  </section>
+</main>
+</body>
+</html>

@@ -4,6 +4,10 @@
 
 - [XiangShan Kunminghu V3 backend overview](https://docs.xiangshan.cc/projects/design/zh-cn/kunminghu-v3/backend/)
   Primary source for the V3 backend map and headline specs: decode/rename/dispatch width, physical register counts, ROB size, retirement width, ROB compression, snapshots, RAB, and writeback/commit support.
+- [XiangShan Kunminghu V3 BPU](https://docs.xiangshan.cc/projects/design/zh-cn/kunminghu-v3/frontend/BPU/)
+  Primary source for the frontend branch predictor hierarchy and BPU configuration context.
+- [XiangShan Kunminghu V3 FTQ](https://docs.xiangshan.cc/projects/design/zh-cn/kunminghu-v3/frontend/FTQ/)
+  Use for prediction-block lifecycle, redirect recovery, BPU training, RAS/history recovery state, and frontend/backend redirect timing.
 - [XiangShan Kunminghu V3 CtrlBlock](https://docs.xiangshan.cc/projects/design/zh-cn/kunminghu-v3/backend/CtrlBlock/)
   Primary source for Decode, FusionDecoder, Rename, Dispatch, ROB, Redirect, Snapshot, and the statement that most CtrlBlock stages are in-order while issue queue is the first out-of-order structure.
 - [XiangShan Kunminghu V3 Rename](https://docs.xiangshan.cc/projects/design/zh-cn/kunminghu-v3/backend/CtrlBlock/Rename/)
@@ -16,6 +20,10 @@
   Use for post-issue operand generation, register-file read/write arbitration, Reg Cache, OG0/OG1, and why post-issue register reads create port pressure.
 - [XiangShan Kunminghu V3 ExuUnit](https://docs.xiangshan.cc/projects/design/zh-cn/kunminghu-v3/backend/ExuBlock/ExuUnit/)
   Use for FU composition, ExuUnit busy behavior, deterministic vs uncertain latency, writeback aggregation, and clock gating.
+- [XiangShan Kunminghu V3 vector function units](https://docs.xiangshan.cc/projects/design/zh-cn/kunminghu-v3/backend/FunctionUnit/VecFunctionUnit/)
+  Use for vector FU taxonomy: vset, vipu, vialu, vppu, vimac, vidiv, vfalu, vfma, vfdiv, vfcvt, and vector uop behavior.
+- [XiangShan Kunminghu V3 floating-point function units](https://docs.xiangshan.cc/projects/design/zh-cn/kunminghu-v3/backend/FunctionUnit/FpFunctionUnit/)
+  Use for FP FU taxonomy and long-latency floating-point execution context.
 - [gem5 O3CPU documentation](https://www.gem5.org/documentation/general_docs/cpu_models/O3CPU)
   Primary source for upstream gem5's O3 model stages and the IEW stage, including how dispatch, issue, execute, and writeback are grouped in gem5.
 - [Intel 64 and IA-32 architecture manuals](https://www.intel.com/content/www/us/en/developer/articles/technical/intel-sdm.html)

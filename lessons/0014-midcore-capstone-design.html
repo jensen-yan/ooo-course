@@ -1,0 +1,79 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Lesson 0014 - Midcore 综合设计题</title>
+  <style>
+    :root{--ink:#20262a;--muted:#66727a;--line:#dbe1e5;--paper:#fbfaf7;--panel:#fff;--accent:#1f6feb;--good:#1b7f4b;--warn:#9a5b13;--bad:#a23b3b;--code:#f3f5f6}
+    *{box-sizing:border-box} body{margin:0;color:var(--ink);background:var(--paper);font:16px/1.65 -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif}
+    main{width:min(1120px,calc(100vw - 36px));margin:38px auto 72px} h1,h2,h3{line-height:1.18;margin:0} h1{font-size:36px;max-width:980px} h2{font-size:23px;margin-top:40px;padding-top:24px;border-top:1px solid var(--line)} h3{font-size:17px;margin-top:18px}
+    p{margin:10px 0 0}.subtitle{color:var(--muted);max-width:900px;margin-top:10px}.meta{display:flex;flex-wrap:wrap;gap:8px;margin-top:18px}.pill{border:1px solid var(--line);border-radius:999px;padding:4px 10px;color:var(--muted);background:var(--panel);font-size:13px}
+    a{color:var(--accent)} code{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;background:var(--code);border-radius:4px;padding:1px 4px} table{width:100%;border-collapse:collapse;margin-top:14px;background:var(--panel);border:1px solid var(--line)} th,td{text-align:left;vertical-align:top;padding:10px 12px;border-bottom:1px solid var(--line)} th{color:var(--muted);font-size:13px}
+    .callout,.scenario{background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:15px}.callout{border-left:4px solid var(--accent)} details{margin-top:12px;background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:12px 14px}summary{cursor:pointer;font-weight:700}
+    @media print{body{background:#fff}main{width:100%;margin:0}}
+  </style>
+</head>
+<body>
+<main>
+  <header>
+    <h1>Lesson 0014: 设计一个 8-wide midcore 后端</h1>
+    <p class="subtitle">最后一讲不是新模块，而是把所有模块放回同一张纸上。你要能说清楚：为什么这些宽度、容量、端口和恢复策略是一个自洽设计，而不是参数堆砌。</p>
+    <div class="meta"><span class="pill">预计 60-90 分钟</span><span class="pill">主题：capstone / design tradeoff</span><span class="pill">难度：综合++</span></div>
+  </header>
+
+  <section>
+    <h2>一、设计目标</h2>
+    <p>假设你要做一个面向通用应用和轻量服务器负载的 midcore：比小核强很多，但面积/功耗不能接近旗舰核。目标是高频、能效好、单线程不错、访存和分支不要太弱。</p>
+    <table>
+      <tbody>
+        <tr><td>入口</td><td>8-wide decode/rename，删除独立 Dispatch stage，direct placement。</td></tr>
+        <tr><td>窗口</td><td>约 300-360 ROB，足够覆盖 L2 hit 和部分 L3 miss。</td></tr>
+        <tr><td>执行</td><td>多个整数 ALU，3 load、2 store address、2 store data，适度 FP/Vec。</td></tr>
+        <tr><td>恢复</td><td>强 branch predictor，短 redirect，8-wide squash/walk 起步。</td></tr>
+      </tbody>
+    </table>
+  </section>
+
+  <section>
+    <h2>二、你要填的表</h2>
+    <p>真正的设计答案应该能填这张表，并且每一项都有理由。</p>
+    <table>
+      <thead><tr><th>项目</th><th>你的选择</th><th>为什么</th><th>可能的瓶颈</th></tr></thead>
+      <tbody>
+        <tr><td>fetch/decode/rename</td><td>32 / 8 / 8</td><td>前端 burst + 后端稳定 8-wide。</td><td>预测质量和资源分配。</td></tr>
+        <tr><td>ROB / PRF</td><td>352 / 224 int / 256 fp</td><td>窗口和 rename 资源接近 KMHV3。</td><td>commit/释放、异常恢复。</td></tr>
+        <tr><td>IQ</td><td>分块 IQ</td><td>避免全局大 wakeup/select。</td><td>负载不均衡。</td></tr>
+        <tr><td>LSQ</td><td>72 LQ / 56 SQ</td><td>支持较强 MLP 和 store forwarding。</td><td>CAM、bank conflict、replay。</td></tr>
+        <tr><td>DataPath</td><td>后读 RF + Reg Cache + bypass</td><td>减轻 IQ 面积，控制 RF 压力。</td><td>og0 cancel、写回冲突。</td></tr>
+        <tr><td>Recovery</td><td>checkpoint + walk 混合</td><td>branch 快恢复，复杂 flush 可 walk。</td><td>快照面积、walk latency。</td></tr>
+      </tbody>
+    </table>
+  </section>
+
+  <section>
+    <h2>三、综合题</h2>
+    <div class="scenario">
+      <p><strong>题 1：</strong>如果 benchmark 显示 IPC 不高，但 ROB occupancy 很高、IQ 空、commit 慢，你先怀疑什么？</p>
+      <details><summary>参考答案</summary><p>head-of-ROB stall、cache miss、异常/replay、store commit 或长延迟指令堵住提交。不是 issue 资源不够，因为 IQ 空说明后端执行侧未必是第一瓶颈。</p></details>
+    </div>
+    <div class="scenario" style="margin-top:12px;">
+      <p><strong>题 2：</strong>如果 IQ 满、ROB 也逐渐满，但 commit 偶尔还能 8-wide，瓶颈更可能在哪？</p>
+      <details><summary>参考答案</summary><p>执行资源、DataPath 读口、FU/wb 端口、load/store replay 或某类 IQ 分块不均衡。commit 能偶尔 8-wide 说明退出不是唯一问题。</p></details>
+    </div>
+    <div class="scenario" style="margin-top:12px;">
+      <p><strong>题 3：</strong>如果分支预测错误率不高，但每次错误损失很大，要看哪些结构？</p>
+      <details><summary>参考答案</summary><p>branch 解析延迟、redirect 仲裁、FTQ/BPU 状态恢复、后端 squash/walk 宽度、前端 refill、是否还有独立排队 stage 增加 wrong-path 深度。</p></details>
+    </div>
+  </section>
+
+  <section>
+    <h2>四、课程收束</h2>
+    <div class="callout">
+      <p>你现在应该能用同一套语言解释香山 KMHV3、XS-GEM5 参数和商用核设计取向：乱序核不是单个模块强，而是前端、rename、窗口、issue、datapath、execute、LSQ、commit、redirect 的配平。</p>
+    </div>
+    <p>对照速查：<a href="../reference/0014-midcore-design-checklist.html">Midcore Design Checklist</a>。下一步如果继续深入，建议开始按第 13 讲路线读 XS-GEM5，并挑一个参数做小实验：例如改变 ROB、LQ/SQ、load replay 或 FU latency，看性能统计怎么变。</p>
+  </section>
+</main>
+</body>
+</html>

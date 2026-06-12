@@ -1,0 +1,98 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Lesson 0013 - XS-GEM5 代码导读</title>
+  <style>
+    :root{--ink:#20262a;--muted:#66727a;--line:#dbe1e5;--paper:#fbfaf7;--panel:#fff;--accent:#1f6feb;--code:#f3f5f6}
+    *{box-sizing:border-box} body{margin:0;color:var(--ink);background:var(--paper);font:16px/1.65 -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif}
+    main{width:min(1120px,calc(100vw - 36px));margin:38px auto 72px} h1,h2,h3{line-height:1.18;margin:0} h1{font-size:36px;max-width:980px} h2{font-size:23px;margin-top:40px;padding-top:24px;border-top:1px solid var(--line)} h3{font-size:17px;margin-top:18px}
+    p{margin:10px 0 0}.subtitle{color:var(--muted);max-width:900px;margin-top:10px}.meta{display:flex;flex-wrap:wrap;gap:8px;margin-top:18px}.pill{border:1px solid var(--line);border-radius:999px;padding:4px 10px;color:var(--muted);background:var(--panel);font-size:13px}
+    a{color:var(--accent)} code{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;background:var(--code);border-radius:4px;padding:1px 4px} pre{background:#172026;color:#eef6f8;padding:14px;border-radius:8px;overflow:auto;margin-top:14px;font-size:14px;line-height:1.5}
+    table{width:100%;border-collapse:collapse;margin-top:14px;background:var(--panel);border:1px solid var(--line)} th,td{text-align:left;vertical-align:top;padding:10px 12px;border-bottom:1px solid var(--line)} th{color:var(--muted);font-size:13px}.callout{background:var(--panel);border:1px solid var(--line);border-left:4px solid var(--accent);border-radius:8px;padding:15px}
+    @media print{body{background:#fff}main{width:100%;margin:0}}
+  </style>
+</head>
+<body>
+<main>
+  <header>
+    <h1>Lesson 0013: 先读参数和结构，再钻 C++ 细节</h1>
+    <p class="subtitle">你现在已经有概念地图了，可以开始看 XS-GEM5。但第一遍不要追所有 call stack。先把每个参数当成“硬件瓶颈模型”的开关，再进入具体实现。</p>
+    <div class="meta"><span class="pill">预计 45-60 分钟</span><span class="pill">主题：XS-GEM5 code reading</span><span class="pill">难度：实践</span></div>
+  </header>
+
+  <section>
+    <h2>一、第一站：<code>configs/example/kmhv3.py</code></h2>
+    <p>这个文件是最好的总览。你已经见过这些参数，现在把它们分成五组读。</p>
+    <pre><code>fetchWidth = 32
+decodeWidth = 8
+renameWidth = 8
+enableDispatchStage = False
+commitWidth = 8
+squashWidth = 8
+numROBEntries = 352
+LQEntries = 72
+SQEntries = 56</code></pre>
+    <table>
+      <tbody>
+        <tr><td>前端供给</td><td><code>fetchWidth</code>、fetchQueue、branchPred。</td></tr>
+        <tr><td>后端入口</td><td><code>decodeWidth</code>、<code>renameWidth</code>、<code>enableDispatchStage</code>。</td></tr>
+        <tr><td>窗口</td><td>ROB、PRF、IQ、LQ/SQ。</td></tr>
+        <tr><td>恢复</td><td><code>squashWidth</code>、branch delays、load replay。</td></tr>
+        <tr><td>访存</td><td>LQ/SQ、RAW/RAR、SBuffer、DCache port/bank conflict。</td></tr>
+      </tbody>
+    </table>
+  </section>
+
+  <section>
+    <h2>二、第二站：<code>configs/common/FUScheduler.py</code></h2>
+    <p>这里把第 4、5、8 讲连起来：IQ、IssuePort、FU、读写端口都在一起。</p>
+    <table>
+      <thead><tr><th>看到什么</th><th>想到哪一讲</th></tr></thead>
+      <tbody>
+        <tr><td><code>IssueQue(name='intIQ0', ...)</code></td><td>IssueQueue 分块，不是一个全局大队列。</td></tr>
+        <tr><td><code>IssuePort(fu=[IntALU()], rp=[...])</code></td><td>FU 能力和 RF 端口绑定。</td></tr>
+        <tr><td><code>ld0/ld1/ld2</code></td><td>load 并行度、DCache/TLB/LSQ 压力。</td></tr>
+        <tr><td><code>sta/std</code></td><td>store 地址和 store 数据分离。</td></tr>
+        <tr><td><code>vecIQ0</code></td><td>向量资源集中，scheduleToExecDelay 更长。</td></tr>
+      </tbody>
+    </table>
+  </section>
+
+  <section>
+    <h2>三、第三站：<code>BaseO3CPU.py</code> 和 <code>FuncUnit.py</code></h2>
+    <p><code>BaseO3CPU.py</code> 是参数字典，告诉你这个 O3 模型认为哪些东西值得建模。<code>FuncUnit.py</code> 则把 FU 行为抽象成 op class、latency、pipelined。</p>
+    <div class="callout">
+      <p><strong>阅读技巧：</strong>每看到一个参数，不要先找它在哪个 C++ 函数里用；先问它代表哪个硬件资源：容量、宽度、延迟、端口、恢复、预测还是 replay。</p>
+    </div>
+  </section>
+
+  <section>
+    <h2>四、什么时候钻 C++</h2>
+    <table>
+      <thead><tr><th>问题</th><th>再钻哪里</th></tr></thead>
+      <tbody>
+        <tr><td>为什么 rename 卡住？</td><td>rename、free list、ROB/LSQ allocation。</td></tr>
+        <tr><td>为什么 issue 不足？</td><td>IEW、scheduler、FU pool、wakeup/select。</td></tr>
+        <tr><td>为什么 load replay 多？</td><td>LSQ、load pipe、DCache、mem dep predictor。</td></tr>
+        <tr><td>为什么 commit 慢？</td><td>ROB/commit、store commit、exception/replay。</td></tr>
+      </tbody>
+    </table>
+  </section>
+
+  <section>
+    <h2>五、练习：做一张自己的代码地图</h2>
+    <p>打开本地 GEM5，按下面顺序做笔记。每个文件只写三句话：它建模什么硬件资源，哪些参数最重要，它和哪一讲对应。</p>
+    <pre><code>configs/example/kmhv3.py
+configs/common/FUScheduler.py
+src/cpu/o3/BaseO3CPU.py
+src/cpu/FuncUnit.py
+src/cpu/o3/rename.cc
+src/cpu/o3/iew.cc
+src/cpu/o3/commit.cc</code></pre>
+    <p>对照速查：<a href="../reference/0013-xs-gem5-code-reading-map.html">XS-GEM5 Code Reading Map</a>。下一讲是综合设计题。</p>
+  </section>
+</main>
+</body>
+</html>

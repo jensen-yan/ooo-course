@@ -1,0 +1,99 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Lesson 0012 - 商用核对比与 Midcore 定位</title>
+  <style>
+    :root{--ink:#20262a;--muted:#66727a;--line:#dbe1e5;--paper:#fbfaf7;--panel:#fff;--accent:#1f6feb;--good:#1b7f4b;--warn:#9a5b13;--bad:#a23b3b;--code:#f3f5f6}
+    *{box-sizing:border-box} body{margin:0;color:var(--ink);background:var(--paper);font:16px/1.65 -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif}
+    main{width:min(1120px,calc(100vw - 36px));margin:38px auto 72px} h1,h2,h3{line-height:1.18;margin:0} h1{font-size:36px;max-width:980px} h2{font-size:23px;margin-top:40px;padding-top:24px;border-top:1px solid var(--line)} h3{font-size:17px;margin-top:18px}
+    p{margin:10px 0 0}.subtitle{color:var(--muted);max-width:900px;margin-top:10px}.meta{display:flex;flex-wrap:wrap;gap:8px;margin-top:18px}.pill{border:1px solid var(--line);border-radius:999px;padding:4px 10px;color:var(--muted);background:var(--panel);font-size:13px}
+    a{color:var(--accent)} code{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;background:var(--code);border-radius:4px;padding:1px 4px} table{width:100%;border-collapse:collapse;margin-top:14px;background:var(--panel);border:1px solid var(--line)} th,td{text-align:left;vertical-align:top;padding:10px 12px;border-bottom:1px solid var(--line)} th{color:var(--muted);font-size:13px}
+    .callout,.scenario{background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:15px}.callout{border-left:4px solid var(--accent)} details{margin-top:12px;background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:12px 14px}summary{cursor:pointer;font-weight:700}
+    @media print{body{background:#fff}main{width:100%;margin:0}}
+  </style>
+</head>
+<body>
+<main>
+  <header>
+    <h1>Lesson 0012: 不要只问“它几宽”，要问“它想赢什么”</h1>
+    <p class="subtitle">商用核公开细节往往不完整，而且会随代际变化。真正有用的比较方式，是把一个核放到性能、能效、面积、频率、验证和产品定位的坐标系里，而不是只背 ROB 大小或 decode 宽度。</p>
+    <div class="meta"><span class="pill">预计 40-55 分钟</span><span class="pill">主题：commercial cores / midcore positioning</span><span class="pill">难度：综合</span></div>
+  </header>
+
+  <section>
+    <h2>一、四种设计取向</h2>
+    <table>
+      <thead><tr><th>类型</th><th>想赢什么</th><th>典型资源选择</th><th>常见代价</th></tr></thead>
+      <tbody>
+        <tr><td>旗舰性能核</td><td>单线程峰值、低延迟响应。</td><td>更大窗口、更强预测、更多端口、更大缓存。</td><td>面积功耗高，验证和物理实现难。</td></tr>
+        <tr><td>移动大核</td><td>峰值和能效平衡。</td><td>强预测、较大窗口、受控的执行网络。</td><td>长时间满载受功耗墙限制。</td></tr>
+        <tr><td>Midcore</td><td>在面积/功耗内拿到大部分乱序收益。</td><td>中等窗口、受控 RF 端口、足够 LSQ、快速恢复。</td><td>极端 ILP/MLP 下不如旗舰。</td></tr>
+        <tr><td>小核</td><td>能效密度和面积。</td><td>小窗口或顺序执行，简单预测和执行。</td><td>遇到 cache miss、分支和长依赖更容易停住。</td></tr>
+      </tbody>
+    </table>
+  </section>
+
+  <section>
+    <h2>二、旗舰核为什么敢做大</h2>
+    <p>Apple、AMD、Intel、Arm 的高性能核都有一个共同点：它们愿意用很大的晶体管预算去换低延迟前端、大窗口、高 MLP、强分支预测和宽执行网络。这样做不是为了跑所有代码都接近峰值 IPC，而是为了让复杂真实 workload 的瓶颈更少暴露。</p>
+    <div class="callout">
+      <p><strong>读商用核时的第一原则：</strong>不要把某个参数孤立出来。一个大 ROB 如果没有强预测、足够 LSQ、充足物理寄存器和快速恢复，价值会下降；一个很多 ALU 的核如果 RF/bypass 不够，也跑不出对应吞吐。</p>
+    </div>
+  </section>
+
+  <section>
+    <h2>三、midcore 的边界在哪里</h2>
+    <p>midcore 不是“低端乱序核”，而是在性能/面积/功耗曲线上选择一个更理性的中点。它保留乱序的关键收益：rename 消除假依赖、窗口覆盖长延迟、load 投机、分支预测和快速恢复；同时限制最贵的全局网络。</p>
+    <table>
+      <thead><tr><th>保留</th><th>谨慎放大</th></tr></thead>
+      <tbody>
+        <tr><td>8-wide 左右入口、较大 ROB、多个 IQ。</td><td>过多全局 wakeup/select 和全互连 bypass。</td></tr>
+        <tr><td>足够 load/store 并行和 replay。</td><td>DCache/TLB/LSQ 端口无限扩张。</td></tr>
+        <tr><td>强分支预测和短恢复路径。</td><td>为极低概率路径堆大量专用硬件。</td></tr>
+        <tr><td>FP/Vec 基本吞吐。</td><td>旗舰级向量矩阵吞吐和巨大 RF 网络。</td></tr>
+      </tbody>
+    </table>
+  </section>
+
+  <section>
+    <h2>四、比较一个核的 8 个问题</h2>
+    <table>
+      <tbody>
+        <tr><td>前端</td><td>预测是否足够早、足够准？有没有 uop cache/FTQ 这样的缓冲？</td></tr>
+        <tr><td>入口</td><td>decode/rename 宽度能否被资源接住？</td></tr>
+        <tr><td>窗口</td><td>ROB、PRF、IQ、LSQ 是否同向配平？</td></tr>
+        <tr><td>执行</td><td>ALU/load/store/FP/Vec 端口是否匹配目标 workload？</td></tr>
+        <tr><td>访存</td><td>MLP、prefetch、load replay、store forwarding 是否强？</td></tr>
+        <tr><td>恢复</td><td>branch/load/exception redirect 是否快？</td></tr>
+        <tr><td>物理实现</td><td>RF/bypass/wakeup/select 能否闭频率？</td></tr>
+        <tr><td>产品定位</td><td>它是在手机、桌面、服务器还是嵌入式里赢？</td></tr>
+      </tbody>
+    </table>
+  </section>
+
+  <section>
+    <h2>五、三个练习</h2>
+    <div class="scenario">
+      <p><strong>场景 1：</strong>一个核 decode 10-wide，但 commit 只有 6-wide，LSQ 也偏小。</p>
+      <details><summary>它一定比 8-wide midcore 快吗？</summary><p>不一定。入口峰值宽，但稳态可能被退出和访存限制。它可能在短 bursts 或前端命中很好时快，但长程序里会暴露 commit/LSQ 背压。</p></details>
+    </div>
+    <div class="scenario" style="margin-top:12px;">
+      <p><strong>场景 2：</strong>一个旗舰核做了非常大的窗口。</p>
+      <details><summary>它最需要配套什么？</summary><p>强预测避免窗口装错路径；足够 LSQ/MSHR 覆盖内存；足够 PRF 避免 rename 卡住；快速 squash/walk 避免错路径清理太慢。</p></details>
+    </div>
+    <div class="scenario" style="margin-top:12px;">
+      <p><strong>场景 3：</strong>你给 midcore 加很多向量单元。</p>
+      <details><summary>最大的风险是什么？</summary><p>RF/bypass/写回/访存网络比 FU 本体更贵，可能拖频率和能效。midcore 往往应该让向量能力足够好，而不是吞掉整个核的物理设计预算。</p></details>
+    </div>
+  </section>
+
+  <section>
+    <h2>六、本讲总账</h2>
+    <p>商用核对比的重点不是“谁参数大”，而是“谁的资源和产品目标一致”。香山/KMHV3 的学习价值在于它把许多真实高性能核问题开源展示出来：direct placement、IQ/LSQ 分块、DataPath 端口、ROB recovery、FTQ/BPU 恢复，这些都是商用核也绕不开的硬问题。</p>
+    <p>对照速查：<a href="../reference/0012-commercial-core-comparison.html">Commercial Core Comparison Reference</a>。下一讲读 XS-GEM5 代码地图。</p>
+  </section>
+</main>
+</body>
+</html>

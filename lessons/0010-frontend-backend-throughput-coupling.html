@@ -1,0 +1,111 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Lesson 0010 - 前端/后端吞吐配平</title>
+  <style>
+    :root{--ink:#20262a;--muted:#66727a;--line:#dbe1e5;--paper:#fbfaf7;--panel:#fff;--accent:#1f6feb;--good:#1b7f4b;--warn:#9a5b13;--bad:#a23b3b;--code:#f3f5f6}
+    *{box-sizing:border-box} body{margin:0;color:var(--ink);background:var(--paper);font:16px/1.65 -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif}
+    main{width:min(1120px,calc(100vw - 36px));margin:38px auto 72px} h1,h2,h3{line-height:1.18;margin:0;letter-spacing:0} h1{font-size:36px;max-width:980px} h2{font-size:23px;margin-top:40px;padding-top:24px;border-top:1px solid var(--line)} h3{font-size:17px;margin-top:18px}
+    p{margin:10px 0 0}.subtitle{color:var(--muted);max-width:900px;margin-top:10px}.meta{display:flex;flex-wrap:wrap;gap:8px;margin-top:18px}.pill{border:1px solid var(--line);border-radius:999px;padding:4px 10px;color:var(--muted);background:var(--panel);font-size:13px}
+    a{color:var(--accent);text-decoration-thickness:1px;text-underline-offset:3px} code{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:.92em;background:var(--code);border-radius:4px;padding:1px 4px} pre{background:#172026;color:#eef6f8;padding:14px;border-radius:8px;overflow:auto;margin-top:14px;font-size:14px;line-height:1.5}
+    table{width:100%;border-collapse:collapse;margin-top:14px;background:var(--panel);border:1px solid var(--line)} th,td{text-align:left;vertical-align:top;padding:10px 12px;border-bottom:1px solid var(--line)} th{color:var(--muted);font-size:13px} tr:last-child td{border-bottom:0}
+    .callout,.box,.scenario{background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:15px}.callout{border-left:4px solid var(--accent)}.grid{display:grid;grid-template-columns:repeat(4,1fr);gap:10px;margin-top:16px}.box b{display:block}.good{border-top:4px solid var(--good)}.warn{border-top:4px solid var(--warn)}.bad{border-top:4px solid var(--bad)}
+    details{margin-top:12px;background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:12px 14px}summary{cursor:pointer;font-weight:700}
+    @media(max-width:940px){.grid{grid-template-columns:1fr}} @media print{body{background:#fff}main{width:100%;margin:0}a{color:inherit;text-decoration:none}table,.box,.callout,.scenario,details{break-inside:avoid}}
+  </style>
+</head>
+<body>
+<main>
+  <header>
+    <h1>Lesson 0010: 持续 IPC 由最窄的那段管子决定</h1>
+    <p class="subtitle">前 9 讲已经把乱序后端主闭环讲通。这一讲开始做系统级配平：一个核标称 8-wide，不代表它能长期跑出 8 IPC。持续吞吐取决于前端供给、rename 资源、issue/execute、commit/recovery 和 memory 的共同最小值。</p>
+    <div class="meta"><span class="pill">预计 40-55 分钟</span><span class="pill">主题：sustained IPC / bandwidth coupling</span><span class="pill">难度：综合</span></div>
+  </header>
+
+  <section>
+    <h2>一、先别问“几宽”，先问“哪里稳态供不上”</h2>
+    <p>宽度参数很诱人：fetch 32、decode 8、rename 8、commit 8。但性能不是这些数字的最大值，而是每个周期能穿过整条机器的有效工作量。</p>
+    <pre><code>sustained IPC <= min(
+  useful frontend supply,
+  rename allocation bandwidth,
+  issue/select + operand bandwidth,
+  FU + load/store throughput,
+  writeback + commit bandwidth
+) - recovery/miss/predict losses</code></pre>
+    <p>这也是为什么 midcore 设计特别难：你不想为一个永远到不了的峰值堆面积，但又不能让一个小结构把整个 8-wide 后端卡成 4-wide。</p>
+  </section>
+
+  <section>
+    <h2>二、KMHV3 的宽度锚点怎么读</h2>
+    <p>本地 XS-GEM5 的 <code>configs/example/kmhv3.py</code> 给了很好的读法。</p>
+    <table>
+      <thead><tr><th>参数</th><th>数值</th><th>含义</th><th>隐藏约束</th></tr></thead>
+      <tbody>
+        <tr><td><code>fetchWidth</code></td><td>32</td><td>前端按压缩指令/预测块高带宽供给。</td><td>分支预测、ICache、FTQ 才是真正供给质量。</td></tr>
+        <tr><td><code>decodeWidth</code></td><td>8</td><td>每拍最多解码 8 条。</td><td>指令边界、压缩指令、预测块有效率。</td></tr>
+        <tr><td><code>renameWidth</code></td><td>8</td><td>后端主入口。</td><td>ROB/IQ/LQ/SQ/PRF 任一不足都会截断。</td></tr>
+        <tr><td><code>commitWidth</code></td><td>8</td><td>每拍最多顺序提交 8 个 entry。</td><td>head miss、异常、store、释放物理寄存器会挡住。</td></tr>
+        <tr><td><code>numROBEntries</code></td><td>352</td><td>大窗口覆盖 miss 和长依赖。</td><td>LQ 72、SQ 56、IQ 和物理寄存器也要够。</td></tr>
+      </tbody>
+    </table>
+  </section>
+
+  <section>
+    <h2>三、入口资源：rename 不是只改寄存器名</h2>
+    <p>第 3 讲讲 direct placement 时你已经抓住了：KMHV3 删除独立 Dispatch stage 后，ROB/IQ/LSQ 分配更贴近 Rename 边界。于是 renameWidth=8 只有在所有资源都能接收时才像 8-wide。</p>
+    <table>
+      <thead><tr><th>资源</th><th>限制什么</th><th>典型现象</th></tr></thead>
+      <tbody>
+        <tr><td>ROB free entries</td><td>所有指令都需要全局顺序身份。</td><td>ROB near full 时前端/rename 背压。</td></tr>
+        <tr><td>IQ free entries</td><td>执行类 uop 的等待空间。</td><td>某类 IQ 满，只有部分 uop 能进。</td></tr>
+        <tr><td>LQ/SQ free entries</td><td>load/store 的顺序身份。</td><td>访存密集代码让 rename 低于 8。</td></tr>
+        <tr><td>physical registers</td><td>新目的寄存器映射。</td><td>commit/释放慢会卡住 Rename。</td></tr>
+      </tbody>
+    </table>
+  </section>
+
+  <section>
+    <h2>四、执行资源：不是 issue 越多越好</h2>
+    <p>KMHV3Scheduler 里有 6 个整数 IQ、3 个 load IQ、2 个 store address IQ、2 个 store data IQ、4 个 FP IQ、1 个 vec IQ。看起来很宽，但每个出口又绑定 FU、读写端口和未来写回。</p>
+    <div class="grid">
+      <div class="box good"><b>整数 ALU</b><p>吞吐高，常见依赖链短，适合多端口。</p></div>
+      <div class="box warn"><b>Load</b><p>需要 DCache/TLB/LSQ/MSHR，3 个 load port 不等于 3 个都命中。</p></div>
+      <div class="box warn"><b>Store</b><p>地址和数据分离，有 SQ/SBuffer/commit 顺序约束。</p></div>
+      <div class="box bad"><b>FP/Vec</b><p>长延迟、宽 RF、写回大，持续吞吐受热路径限制。</p></div>
+    </div>
+  </section>
+
+  <section>
+    <h2>五、退出资源：commit 是窗口的排水口</h2>
+    <p>一个大 ROB 像水库，commit 像排水口。窗口大可以吸收波动，但如果排水长期慢，水库迟早满。commitWidth=8 不是“永远每拍提交 8”，它要求 ROB head 连续前缀都完成且无阻塞。</p>
+    <div class="callout">
+      <p><strong>判断方法：</strong>如果 ROB 满但后端 FU 空闲，可能是 head-of-ROB stall；如果 IQ 满但 ROB 不满，可能是某类执行资源瓶颈；如果 LQ/SQ 满，访存排序或 cache miss 是第一怀疑对象。</p>
+    </div>
+  </section>
+
+  <section>
+    <h2>六、三个配平练习</h2>
+    <div class="scenario">
+      <p><strong>场景 1：</strong>一个循环平均每 8 条指令里有 3 个 load、1 个 store、3 个 ALU、1 个 branch。rename 8-wide，load issue 最多 3 个/拍，commit 8-wide。</p>
+      <details><summary>问题：如果前端稳定供给，这个循环最容易先撞哪个资源？</summary><p>先看访存比例。每拍 8 条里 3 load 已经吃满 3 个 load port；store 还要 STA/STD/SQ/SBuffer。若 load hit 且预测准，可能接近 8；一旦 LQ/MSHR/bank conflict 或 store forwarding 增加，访存侧最先变成瓶颈。</p></details>
+    </div>
+    <div class="scenario" style="margin-top:12px;">
+      <p><strong>场景 2：</strong>把 ROB 从 352 加到 512，但 LQ/SQ、IQ、PRF、commitWidth 不变。</p>
+      <details><summary>问题：一定涨 IPC 吗？</summary><p>不一定。若 workload 受长内存延迟和 MLP 限制，大 ROB 可能有用；若受 LQ/SQ 或 commit head stall 限制，ROB 加大只是让水库更大，排水口和支流不变。</p></details>
+    </div>
+    <div class="scenario" style="margin-top:12px;">
+      <p><strong>场景 3：</strong>你想把 decode/rename 从 8 提到 10。</p>
+      <details><summary>问题：至少还要检查哪些结构？</summary><p>ROB 入队、free list、RAT 端口、IQ 入队、LSQ 入队、decode 到 rename bypass、branch recovery、commit/释放宽度、物理寄存器数量。否则 10-wide 入口会被后面反压成 8-wide 甚至更低。</p></details>
+    </div>
+  </section>
+
+  <section>
+    <h2>七、本讲总账</h2>
+    <p>持续 IPC 是一个配平问题。优秀 midcore 的味道不是每个数字都大，而是最常见路径上没有明显短板，最昂贵的网络不过度放大，错误路径能快速恢复，长延迟能被窗口和 MLP 吸收。</p>
+    <p>课后对照：<a href="../reference/0010-throughput-coupling.html">Throughput Coupling Reference</a>。下一讲进入向量/浮点资源缩放。</p>
+  </section>
+</main>
+</body>
+</html>

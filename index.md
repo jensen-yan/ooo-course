@@ -38,6 +38,21 @@ title: OOO Midcore Course
 9. [Branch Redirect and Prediction Recovery](lessons/0009-branch-redirect-recovery.html)  
    BPU、FTQ、redirect、RAS/history 恢复、frontend refill、总 flush penalty。
 
+10. [Frontend/Backend Throughput Coupling](lessons/0010-frontend-backend-throughput-coupling.html)  
+    fetch、decode、rename、issue、commit、ROB/LSQ 共同决定 sustained IPC。
+
+11. [Vector/FP Resource Scaling](lessons/0011-vector-fp-resource-scaling.html)  
+    vset/vtype/vstart、宽 RF、向量访存、长延迟和拆分 uop。
+
+12. [Commercial Core Comparison](lessons/0012-commercial-core-comparison.html)  
+    顶尖商用核、移动大核、midcore、小核的设计取向和权衡。
+
+13. [XS-GEM5 Code Reading](lessons/0013-xs-gem5-code-reading.html)  
+    从 `kmhv3.py`、`FUScheduler.py`、`BaseO3CPU.py` 到 C++ 细节。
+
+14. [Midcore Capstone Design](lessons/0014-midcore-capstone-design.html)  
+    综合设计一个 8-wide midcore 后端，并解释资源配平。
+
 ## Reference Sheets
 
 - [Pipeline reference](reference/0001-ooo-backend-map.html)
@@ -49,10 +64,15 @@ title: OOO Midcore Course
 - [LSQ / Memory Ordering / Replay](reference/0007-lsq-memory-ordering-replay.html)
 - [Execute / FU Latency / Writeback](reference/0008-execute-fu-latency-writeback.html)
 - [Branch Redirect / Prediction Recovery](reference/0009-branch-redirect-recovery.html)
+- [Throughput Coupling](reference/0010-throughput-coupling.html)
+- [Vector / FP Scaling](reference/0011-vector-fp-scaling.html)
+- [Commercial Core Comparison](reference/0012-commercial-core-comparison.html)
+- [XS-GEM5 Code Reading Map](reference/0013-xs-gem5-code-reading-map.html)
+- [Midcore Design Checklist](reference/0014-midcore-design-checklist.html)
 
 ## Planned Arc
 
-这门课暂定 12-14 讲。前 9 讲建立乱序后端主闭环；后续会补前后端带宽耦合、向量/浮点资源缩放、顶尖商用核对比，以及 XS-GEM5 代码导读。
+这门课现在是一条 14 讲完整路径。前 9 讲建立乱序后端主闭环；第 10-14 讲完成系统级吞吐、向量/浮点资源缩放、顶尖商用核对比、XS-GEM5 代码导读，以及综合设计题。
 
 ## Source Notes
 

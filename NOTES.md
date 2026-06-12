@@ -14,3 +14,4 @@
 - Lesson 0007 should preserve the user's correction: current KMHV3 has no independent Dispatch stage, so LSQ allocation should be taught as direct-placement / rename-boundary allocation even when upstream docs use "Dispatch" terminology.
 - User completed Lesson 0007 and asked for the next lesson to be committed. Lesson 0008 focuses on execution units as time resources: latency, throughput, pipelining, writeback ports, and issue feedback.
 - User completed Lesson 0008 and asked about total course length. Tentative answer: 12-14 lessons, with Lessons 1-9 forming the main OOO backend loop and later lessons consolidating frontend/backend coupling, vector/fp scaling, commercial core comparison, and XS-GEM5 code reading.
+- User asked to fill in the rest of the course in one batch. Final course structure is 14 lessons: 1-9 core OOO loop, 10 throughput coupling, 11 vector/fp scaling, 12 commercial comparison, 13 XS-GEM5 reading, 14 capstone design.
