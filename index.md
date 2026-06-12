@@ -35,6 +35,9 @@ title: OOO Midcore Course
 8. [Execute, FU Latency, and Writeback](lessons/0008-execute-fu-latency-writeback.html)  
    ExuBlock、ExuUnit、FU latency、pipelined/non-pipelined、WbFuBusyTable、写回冲突。
 
+9. [Branch Redirect and Prediction Recovery](lessons/0009-branch-redirect-recovery.html)  
+   BPU、FTQ、redirect、RAS/history 恢复、frontend refill、总 flush penalty。
+
 ## Reference Sheets
 
 - [Pipeline reference](reference/0001-ooo-backend-map.html)
@@ -45,6 +48,11 @@ title: OOO Midcore Course
 - [ROB / Commit / Redirect](reference/0006-rob-commit-redirect.html)
 - [LSQ / Memory Ordering / Replay](reference/0007-lsq-memory-ordering-replay.html)
 - [Execute / FU Latency / Writeback](reference/0008-execute-fu-latency-writeback.html)
+- [Branch Redirect / Prediction Recovery](reference/0009-branch-redirect-recovery.html)
+
+## Planned Arc
+
+这门课暂定 12-14 讲。前 9 讲建立乱序后端主闭环；后续会补前后端带宽耦合、向量/浮点资源缩放、顶尖商用核对比，以及 XS-GEM5 代码导读。
 
 ## Source Notes
 

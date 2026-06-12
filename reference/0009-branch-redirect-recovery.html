@@ -1,0 +1,92 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Branch Redirect / Prediction Recovery Reference</title>
+  <style>
+    :root { --ink:#20262a; --muted:#66727a; --line:#dbe1e5; --paper:#fbfaf7; --panel:#fff; --accent:#1f6feb; --good:#1b7f4b; --warn:#9a5b13; --bad:#a23b3b; --code:#f3f5f6; }
+    * { box-sizing:border-box; }
+    body { margin:0; background:var(--paper); color:var(--ink); font:16px/1.6 -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif; }
+    main { width:min(1080px, calc(100vw - 36px)); margin:40px auto 64px; }
+    h1,h2,h3 { line-height:1.18; margin:0; letter-spacing:0; }
+    h1 { font-size:34px; max-width:920px; }
+    h2 { font-size:22px; margin-top:34px; padding-top:22px; border-top:1px solid var(--line); }
+    p { margin:10px 0 0; }
+    code { font-family:ui-monospace,SFMono-Regular,Menlo,monospace; font-size:.92em; background:var(--code); border-radius:4px; padding:1px 4px; }
+    a { color:var(--accent); text-decoration-thickness:1px; text-underline-offset:3px; }
+    .subtitle { color:var(--muted); max-width:860px; margin-top:10px; }
+    table { width:100%; border-collapse:collapse; margin-top:14px; background:var(--panel); border:1px solid var(--line); }
+    th,td { text-align:left; vertical-align:top; padding:10px 12px; border-bottom:1px solid var(--line); }
+    th { color:var(--muted); font-size:13px; }
+    tr:last-child td { border-bottom:0; }
+    .grid { display:grid; grid-template-columns:repeat(4,1fr); gap:10px; margin-top:16px; }
+    .box { background:var(--panel); border:1px solid var(--line); border-radius:8px; padding:14px; min-height:128px; }
+    .box b { display:block; }
+    .good { border-top:4px solid var(--good); }
+    .warn { border-top:4px solid var(--warn); }
+    .bad { border-top:4px solid var(--bad); }
+    @media print { body{background:#fff;} main{width:100%; margin:0;} a{color:inherit; text-decoration:none;} table,.box{break-inside:avoid;} }
+    @media (max-width:900px) { .grid { grid-template-columns:1fr; } }
+  </style>
+</head>
+<body>
+<main>
+  <header>
+    <h1>Branch Redirect / Prediction Recovery 速查</h1>
+    <p class="subtitle">分支预测错误的代价不是一个单独数字，而是一条恢复链：发现错误、选 redirect、恢复前端预测状态、清后端错误路径、重新填充正确路径。</p>
+  </header>
+
+  <section>
+    <h2>Penalty 账本</h2>
+    <table>
+      <thead><tr><th>组成</th><th>含义</th><th>常见优化</th></tr></thead>
+      <tbody>
+        <tr><td>detect latency</td><td>分支从预测到在后端发现方向/目标错误的时间。</td><td>早解析 branch、提高 branch issue 优先级。</td></tr>
+        <tr><td>redirect delivery</td><td>后端 redirect 到 FTQ/BPU/IFU 的仲裁和传递。</td><td>提前一拍读 FTQ redirect state。</td></tr>
+        <tr><td>frontend recovery</td><td>恢复 bpuPtr/ifuPtr/ifuWbPtr、RAS、全局历史等。</td><td>FTQ 保存预测快照。</td></tr>
+        <tr><td>backend squash/walk</td><td>ROB/IQ/LSQ/RAB 清年轻错误路径和恢复 rename 状态。</td><td>更宽 squash/walk，减少额外流水级。</td></tr>
+        <tr><td>refill latency</td><td>正确路径重新进入 fetch/decode/rename/issue。</td><td>高带宽前端、FTQ/ICache 快速供给。</td></tr>
+      </tbody>
+    </table>
+  </section>
+
+  <section>
+    <h2>FTQ 的四个指针</h2>
+    <div class="grid">
+      <div class="box good"><b>bpuPtr</b><p>BPU 预测块进入 FTQ 的位置。</p></div>
+      <div class="box good"><b>ifuPtr</b><p>FTQ 向 IFU 发出取指请求的位置。</p></div>
+      <div class="box warn"><b>ifuWbPtr</b><p>IFU 写回预译码信息的位置。</p></div>
+      <div class="box bad"><b>commPtr</b><p>预测块提交完成、可训练 BPU 的位置。</p></div>
+    </div>
+  </section>
+
+  <section>
+    <h2>Redirect 来源</h2>
+    <table>
+      <thead><tr><th>来源</th><th>例子</th><th>恢复重点</th></tr></thead>
+      <tbody>
+        <tr><td>前端覆盖预测</td><td>BPU 后级比前级预测更准确。</td><td>刷新预测流水线和 FTQ 指针。</td></tr>
+        <tr><td>预译码发现错误</td><td>IFU 写回 brMask/jmpInfo 后发现预测块结构不符。</td><td>恢复 bpuPtr/ifuPtr。</td></tr>
+        <tr><td>后端 branch/jump</td><td>BRU/JMP 发现方向或目标错误。</td><td>恢复 FTQ/BPU/IFU，清后端年轻路径。</td></tr>
+        <tr><td>load replay / exception</td><td>flush itself 或异常处理。</td><td>不能把要重做的路径当作正确提交来训练 BPU。</td></tr>
+      </tbody>
+    </table>
+  </section>
+
+  <section>
+    <h2>看设计时先问</h2>
+    <table>
+      <thead><tr><th>问题</th><th>为什么关键</th></tr></thead>
+      <tbody>
+        <tr><td>错误在哪里最早发现？</td><td>决定 wrong-path uop 能走多深。</td></tr>
+        <tr><td>redirect target 和 ftqIdx 何时可用？</td><td>决定前端何时能恢复正确预测状态。</td></tr>
+        <tr><td>历史/RAS 是否有快照？</td><td>没有快照，BPU 可能用错误历史继续预测。</td></tr>
+        <tr><td>是否 flush itself？</td><td>异常、load replay 等需要自身重做，不应更新 BPU。</td></tr>
+        <tr><td>后端 walk/squash 宽度多大？</td><td>决定错误路径清理是否拖慢重新填窗。</td></tr>
+      </tbody>
+    </table>
+  </section>
+</main>
+</body>
+</html>

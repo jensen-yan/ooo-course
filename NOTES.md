@@ -13,3 +13,4 @@
 - User continued to Lesson 0006 after DataPath. Keep exercises challenging enough to connect performance knobs together, not just define module names.
 - Lesson 0007 should preserve the user's correction: current KMHV3 has no independent Dispatch stage, so LSQ allocation should be taught as direct-placement / rename-boundary allocation even when upstream docs use "Dispatch" terminology.
 - User completed Lesson 0007 and asked for the next lesson to be committed. Lesson 0008 focuses on execution units as time resources: latency, throughput, pipelining, writeback ports, and issue feedback.
+- User completed Lesson 0008 and asked about total course length. Tentative answer: 12-14 lessons, with Lessons 1-9 forming the main OOO backend loop and later lessons consolidating frontend/backend coupling, vector/fp scaling, commercial core comparison, and XS-GEM5 code reading.

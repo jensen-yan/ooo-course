@@ -1,0 +1,262 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Lesson 0009 - Branch Redirect 与预测恢复</title>
+  <style>
+    :root {
+      --ink:#20262a; --muted:#66727a; --line:#dbe1e5; --paper:#fbfaf7; --panel:#fff;
+      --accent:#1f6feb; --good:#1b7f4b; --warn:#9a5b13; --bad:#a23b3b; --code:#f3f5f6;
+    }
+    * { box-sizing:border-box; }
+    body { margin:0; color:var(--ink); background:var(--paper); font:16px/1.65 -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif; }
+    main { width:min(1120px, calc(100vw - 36px)); margin:38px auto 72px; }
+    h1,h2,h3 { line-height:1.18; margin:0; letter-spacing:0; }
+    h1 { font-size:36px; max-width:980px; }
+    h2 { font-size:23px; margin-top:40px; padding-top:24px; border-top:1px solid var(--line); }
+    h3 { font-size:17px; margin-top:18px; }
+    p { margin:10px 0 0; }
+    a { color:var(--accent); text-decoration-thickness:1px; text-underline-offset:3px; }
+    code { font-family:ui-monospace,SFMono-Regular,Menlo,monospace; font-size:.92em; background:var(--code); border-radius:4px; padding:1px 4px; }
+    pre { background:#172026; color:#eef6f8; padding:14px; border-radius:8px; overflow:auto; margin-top:14px; font-size:14px; line-height:1.5; }
+    .subtitle { color:var(--muted); max-width:900px; margin-top:10px; }
+    .meta { display:flex; flex-wrap:wrap; gap:8px; margin-top:18px; }
+    .pill { border:1px solid var(--line); border-radius:999px; padding:4px 10px; color:var(--muted); background:var(--panel); font-size:13px; }
+    .box,.quiz,.callout,.scenario { background:var(--panel); border:1px solid var(--line); border-radius:8px; padding:15px; }
+    .callout { border-left:4px solid var(--accent); }
+    .two { display:grid; grid-template-columns:1fr 1fr; gap:14px; margin-top:16px; }
+    .three { display:grid; grid-template-columns:repeat(3,1fr); gap:14px; margin-top:16px; }
+    .four { display:grid; grid-template-columns:repeat(4,1fr); gap:10px; margin-top:16px; }
+    table { width:100%; border-collapse:collapse; margin-top:14px; background:var(--panel); border:1px solid var(--line); }
+    th,td { text-align:left; vertical-align:top; padding:10px 12px; border-bottom:1px solid var(--line); }
+    th { color:var(--muted); font-size:13px; }
+    tr:last-child td { border-bottom:0; }
+    .stage { min-height:150px; background:var(--panel); border:1px solid var(--line); border-radius:8px; padding:12px; }
+    .stage b { display:block; }
+    .stage small { display:block; color:var(--muted); line-height:1.38; margin-top:6px; }
+    .ok { border-top:4px solid var(--good); }
+    .hot { border-top:4px solid var(--warn); }
+    .bad { border-top:4px solid var(--bad); }
+    label { display:block; margin-top:10px; }
+    textarea,input { width:100%; margin-top:8px; border:1px solid var(--line); border-radius:6px; padding:10px 11px; font:inherit; background:white; }
+    textarea { min-height:92px; resize:vertical; }
+    button { margin-top:10px; border:1px solid var(--ink); border-radius:6px; background:var(--ink); color:white; padding:9px 12px; font:inherit; cursor:pointer; }
+    .feedback { min-height:28px; margin-top:8px; color:var(--muted); }
+    .feedback.good { color:var(--good); }
+    .feedback.bad { color:var(--bad); }
+    details { margin-top:12px; background:var(--panel); border:1px solid var(--line); border-radius:8px; padding:12px 14px; }
+    summary { cursor:pointer; font-weight:700; }
+    .foot { color:var(--muted); font-size:14px; margin-top:20px; }
+    @media print {
+      body { background:#fff; } main { margin:0; width:100%; } a { color:inherit; text-decoration:none; }
+      button,input,textarea { display:none; } .box,.quiz,.callout,table,.stage,.scenario,details { break-inside:avoid; }
+    }
+    @media (max-width:940px) { .two,.three,.four { grid-template-columns:1fr; } }
+  </style>
+</head>
+<body>
+<main>
+  <header>
+    <h1>Lesson 0009: Flush penalty 不是一拍，是一条恢复链</h1>
+    <p class="subtitle">这一讲把你前面一直关注的“KMHV3 删除独立 Dispatch stage 少一拍 flush penalty”放进完整账本：分支错误从哪里发现，redirect 怎么回到前端，FTQ/BPU 状态如何恢复，后端错误路径如何清理，正确路径何时重新填满窗口。</p>
+    <div class="meta">
+      <span class="pill">预计 45-60 分钟</span>
+      <span class="pill">主题：Branch redirect / FTQ / recovery</span>
+      <span class="pill">难度：高</span>
+    </div>
+  </header>
+
+  <section>
+    <h2>一、先回答课程总量：下一讲不是最后一讲</h2>
+    <p>我建议这门课最后做成 12-14 讲。第 9 讲把控制流恢复讲完后，乱序后端主闭环基本成型；后面还值得补 3-5 讲：前端/后端带宽耦合，向量/浮点与资源缩放，商用核对比，最后做一讲 XS-GEM5 代码导读。</p>
+    <table>
+      <thead><tr><th>阶段</th><th>课程目标</th><th>状态</th></tr></thead>
+      <tbody>
+        <tr><td>1-3</td><td>建立后端地图、Rename、direct placement。</td><td>已完成</td></tr>
+        <tr><td>4-8</td><td>Issue、DataPath、ROB、LSQ、Execute 时间表。</td><td>已完成</td></tr>
+        <tr><td>9</td><td>Branch redirect 和预测恢复，总 flush penalty 账本。</td><td>本讲</td></tr>
+        <tr><td>10-13</td><td>前后端耦合、向量/浮点资源、商用核对比、GEM5 导读。</td><td>建议继续</td></tr>
+      </tbody>
+    </table>
+  </section>
+
+  <section>
+    <h2>二、分支预测错误为什么贵</h2>
+    <p>分支预测错误不是“把 PC 改成正确 target”这么简单。错误路径上的指令可能已经进入 fetch、decode、rename、ROB、IQ、LSQ，甚至已经执行、写回了物理寄存器。redirect 要同时恢复前端预测状态和后端乱序状态。</p>
+    <pre><code>total misprediction penalty roughly =
+  backend detects wrong direction/target
++ redirect arbitration and delivery
++ FTQ/BPU/RAS/history recovery
++ backend squash or walk
++ frontend fetch/decode/rename refill
++ time until useful correct-path uops execute again</code></pre>
+    <div class="callout">
+      <p><strong>关键直觉：</strong>少一级后端流水线确实能少一拍 wrong-path 深度，但总 penalty 是整条链路，不只是某一个 stage。</p>
+    </div>
+  </section>
+
+  <section>
+    <h2>三、BPU 是多级预测器，不是单点答案</h2>
+    <p>香山 BPU 文档把预测器分成多个子模块：FallThrough、uBTB、aBTB、uTAGE、mBTB、TAGE、SC、ITTAGE、RAS 等。不同预测器在不同阶段给出答案，后级预测可能覆盖前级预测。</p>
+    <table>
+      <thead><tr><th>预测器/结构</th><th>角色</th><th>可能造成什么恢复需求</th></tr></thead>
+      <tbody>
+        <tr><td>FallThrough</td><td>默认顺序取指。</td><td>如果实际跳转，要 redirect 到 target。</td></tr>
+        <tr><td>uBTB / aBTB</td><td>更早给出目标线索。</td><td>快但可能不够准，后级覆盖。</td></tr>
+        <tr><td>mBTB / TAGE / SC</td><td>更准确的目标和方向预测。</td><td>S3 预测可覆盖 S1/S2 的猜测。</td></tr>
+        <tr><td>ITTAGE / RAS</td><td>间接跳转和 return target。</td><td>需要保存/恢复历史和 RAS 状态。</td></tr>
+      </tbody>
+    </table>
+    <p>FTQ 文档明确提到：BPU 的一次预测会经历三个流水级，每级都可能产生新预测，后面流水级的结果会覆盖前面流水级的结果。这意味着“redirect”不只来自后端，也可能来自前端预测流水线内部的覆盖。</p>
+  </section>
+
+  <section>
+    <h2>四、FTQ：预测块的生命账本</h2>
+    <p>FTQ 是 BPU 和 IFU 之间的队列。它暂存 BPU 预测出来的取指目标，向 IFU 发送请求；同时保存预测信息，等指令提交后训练 BPU。更重要的是，它保存 redirect 恢复需要的状态。</p>
+    <div class="four">
+      <div class="stage ok"><b>bpuPtr</b><small>预测块从 BPU 发出，进入 FTQ。</small></div>
+      <div class="stage ok"><b>ifuPtr</b><small>FTQ 向 IFU 发出取指请求。</small></div>
+      <div class="stage hot"><b>ifuWbPtr</b><small>IFU 写回预译码信息，可能发现预测块结构错误。</small></div>
+      <div class="stage bad"><b>commPtr</b><small>后端提交后，FTQ 读出 meta 训练 BPU。</small></div>
+    </div>
+    <p>FTQ 项里不是只存 PC。文档中列出 ftq_pc_mem、ftq_pd_mem、ftq_redirect_sram、ftq_meta_1r_sram、ftb_entry_mem。尤其是 ftq_redirect_sram，会保存重定向时需要恢复的预测信息，主要包括 RAS 和分支历史相关状态。</p>
+  </section>
+
+  <section>
+    <h2>五、两种早发现：BPU 覆盖和预译码错误</h2>
+    <p>不是所有预测错误都要等后端 branch 执行才知道。前端也能发现一部分错误。</p>
+    <table>
+      <thead><tr><th>发现位置</th><th>例子</th><th>恢复动作</th></tr></thead>
+      <tbody>
+        <tr><td>BPU 后级覆盖前级</td><td>S3 mBTB/TAGE 发现 S1/uBTB 结果不对。</td><td>刷新预测流水线，FTQ 恢复相关指针。</td></tr>
+        <tr><td>IFU 预译码</td><td>取回指令后发现 brMask/jmpInfo 与预测块不匹配。</td><td>向 BPU 发送 redirect，FTQ 根据 ftqIdx 恢复 bpuPtr/ifuPtr。</td></tr>
+        <tr><td>后端执行</td><td>BRU/JMP 发现方向或目标错误。</td><td>FTQ 给 IFU/BPU 发 redirect，同时恢复 bpuPtr、ifuPtr、ifuWbPtr。</td></tr>
+      </tbody>
+    </table>
+    <p>这对性能非常关键：越早发现，错误路径走得越浅；越晚发现，错误路径越可能占用 rename、ROB、IQ、LSQ、执行端口和写回网络。</p>
+  </section>
+
+  <section>
+    <h2>六、后端 redirect 为什么要带 ftqIdx</h2>
+    <p>后端发现 branch 错误时，前端需要知道“错的是哪个预测块”。这个身份就是 ftqIdx。FTQ 文档说，后端检测误预测后会通知 FTQ，FTQ 给 IFU 和 BPU 发送对应重定向请求，并根据 ftqIdx 恢复 bpuPtr、ifuPtr、ifuWbPtr。</p>
+    <p>更微妙的是，为了减少 redirect 损失，后端会提前一拍给 FTQ 传 ftqIdxAhead 和选择信息，让 FTQ 提前读出重定向恢复数据。但提前一拍时最终仲裁还没完成，所以要为多个可能产生 redirect 的通路准备。</p>
+    <div class="callout">
+      <p><strong>这就是硬件味：</strong>减少一拍 penalty 往往不是免费把线接短，而是提前读状态、接受多路候选、做仲裁和旁路，换取正式 redirect 到来时少等一拍。</p>
+    </div>
+  </section>
+
+  <section>
+    <h2>七、redirect 来源要仲裁</h2>
+    <p>同一拍可能不止一个来源想 redirect：jump、branch、load replay、exception。FTQ 文档中提到后端在最终仲裁前有 7 个可能产生 redirect 信号的通路：Jump 1、Alu 4、LdReplay 1、Exception 1；其中提前读主要关心 4 个 Alu 通路。</p>
+    <table>
+      <thead><tr><th>来源</th><th>典型含义</th><th>优先级直觉</th></tr></thead>
+      <tbody>
+        <tr><td>Exception</td><td>精确异常或中断处理。</td><td>语义优先，常需要 flush itself。</td></tr>
+        <tr><td>Load replay</td><td>load 需要自身及年轻路径重做。</td><td>不能训练成正确路径。</td></tr>
+        <tr><td>Jump / branch</td><td>方向或目标错误。</td><td>通常选最老有效 redirect。</td></tr>
+        <tr><td>BPU internal redirect</td><td>前端后级覆盖前级。</td><td>前端内部尽早纠偏。</td></tr>
+      </tbody>
+    </table>
+    <p>最终选择不只是“谁先来”。乱序核通常要尊重程序年龄、异常精确性、flush itself 语义，以及各模块状态能否恢复。</p>
+  </section>
+
+  <section>
+    <h2>八、为什么 flush itself 不该训练 BPU</h2>
+    <p>FTQ 文档专门提醒：后端存在 flush itself 的 redirect，请求这条指令自身重新执行，例如异常、load replay 等。这种情况下，该 FTQ entry 不应当被提交用于更新 BPU，否则会显著损害预测准确率。</p>
+    <pre><code>branch mispredict:
+  wrong prediction -> correct target known -> later committed path can train BPU
+
+load replay / exception flush itself:
+  instruction itself must re-execute
+  current speculative path is not a successful committed path
+  do not train BPU as if it were correct</code></pre>
+    <p>这也是为什么 FTQ 等到后端提交后才把预测信息送回 BPU 训练。预测器要学习的是“真实提交路径”，不是所有投机走过的路径。</p>
+  </section>
+
+  <section>
+    <h2>九、总 penalty 怎么被各模块贡献</h2>
+    <p>现在可以把你之前学过的模块放到同一张账单里。</p>
+    <table>
+      <thead><tr><th>模块</th><th>它贡献 penalty 的方式</th><th>典型优化</th></tr></thead>
+      <tbody>
+        <tr><td>BPU/FTQ</td><td>预测流水深度、redirect state 读出、历史/RAS 恢复。</td><td>分级预测、FTQ 保存快照、提前读 ftqIdx。</td></tr>
+        <tr><td>Decode/Rename</td><td>错误路径进入越深，越多资源要释放。</td><td>删除独立 Dispatch stage，减少一拍后端深度。</td></tr>
+        <tr><td>ROB/RAB</td><td>walk/squash 宽度决定清理年轻路径速度。</td><td>宽 walk、snapshot、压缩恢复路径。</td></tr>
+        <tr><td>IQ/LSQ</td><td>错误路径 uop 已经占队列、可能发射或 replay。</td><td>robIdx age cancel，快速广播 redirect。</td></tr>
+        <tr><td>EXU</td><td>branch 解析晚，redirect 晚；load replay/异常也会 redirect。</td><td>branch 提早发射，降低 target/compare 延迟。</td></tr>
+      </tbody>
+    </table>
+  </section>
+
+  <section>
+    <h2>十、三个练习：算恢复账</h2>
+    <div class="scenario">
+      <p><strong>场景 1：</strong>一个 branch 在后端执行时发现目标错误。此时它后面已有若干 younger uop 进入 ROB/IQ/LSQ。</p>
+      <label for="q1">问题：为什么不能只把前端 PC 改成正确 target？</label>
+      <textarea id="q1" placeholder="写 2-3 句，提到后端错误路径和状态恢复"></textarea>
+      <button type="button" onclick="checkQ1()">检查</button>
+      <div id="q1-fb" class="feedback"></div>
+    </div>
+    <div class="scenario" style="margin-top:12px;">
+      <p><strong>场景 2：</strong>FTQ 在预测时保存了 RAS 栈顶、栈指针和全局历史。</p>
+      <label for="q2">问题：这些状态为什么要保存到 redirect 恢复结构里？</label>
+      <textarea id="q2" placeholder="写 2-3 句，提到 BPU 历史或 RAS 恢复"></textarea>
+      <button type="button" onclick="checkQ2()">检查</button>
+      <div id="q2-fb" class="feedback"></div>
+    </div>
+    <div class="scenario" style="margin-top:12px;">
+      <p><strong>场景 3：</strong>一个 load replay 触发 flush itself，而不是普通 branch mispredict。</p>
+      <label for="q3">问题：为什么这种路径不应被当作成功提交路径训练 BPU？</label>
+      <textarea id="q3" placeholder="写 2-3 句，提到自身重做或未提交"></textarea>
+      <button type="button" onclick="checkQ3()">检查</button>
+      <div id="q3-fb" class="feedback"></div>
+    </div>
+  </section>
+
+  <section>
+    <h2>十一、这节的总账</h2>
+    <div class="callout">
+      <p>Branch redirect 是前端和后端共同完成的恢复协议：后端发现错误并给出年龄/target/ftqIdx，FTQ 恢复预测块生命周期和历史状态，BPU/IFU 重新供给，ROB/RAB/IQ/LSQ 清掉年轻错误路径。flush penalty 是这条协议的总延迟。</p>
+    </div>
+    <p>你现在可以把“删除 Dispatch stage 少一拍”放在正确位置：它减少的是错误路径在后端中多滑行一级的成本；但真正高性能还要靠早发现分支、提前读 FTQ 状态、快速恢复历史、宽 squash/walk 和高带宽 refill。</p>
+  </section>
+
+  <section>
+    <h2>课后阅读</h2>
+    <p>主读：<a href="https://docs.xiangshan.cc/projects/design/zh-cn/kunminghu-v3/frontend/BPU/">香山 BPU 文档</a>、<a href="https://docs.xiangshan.cc/projects/design/zh-cn/kunminghu-v3/frontend/FTQ/">FTQ 文档</a>、<a href="https://docs.xiangshan.cc/projects/design/zh-cn/kunminghu-v3/backend/CtrlBlock/Rob/">ROB 文档</a>。对照速查：<a href="../reference/0009-branch-redirect-recovery.html">Branch Redirect / Prediction Recovery Reference</a>。</p>
+    <p class="foot">下一节建议讲前端/后端耦合：fetch width、decode width、rename width、commit width 和窗口大小如何共同决定 sustained IPC。</p>
+  </section>
+</main>
+<script>
+  function norm(s) { return s.toLowerCase().replace(/\s+/g, ' ').trim(); }
+  function checkQ1() {
+    const got = norm(document.getElementById('q1').value);
+    const backend = got.includes('rob') || got.includes('iq') || got.includes('lsq') || got.includes('后端') || got.includes('错误路径') || got.includes('年轻');
+    const recover = got.includes('清') || got.includes('flush') || got.includes('恢复') || got.includes('walk') || got.includes('rename') || got.includes('状态');
+    const fb = document.getElementById('q1-fb');
+    const ok = backend && recover;
+    fb.className = ok ? 'feedback good' : 'feedback bad';
+    fb.textContent = ok ? '对。PC 只是前端入口；后端错误路径已经占用/修改投机状态，必须按年龄清理并恢复 rename/队列状态。' : '要击中两点：错误路径已经进后端结构；redirect 还要清年轻指令并恢复投机状态。';
+  }
+  function checkQ2() {
+    const got = norm(document.getElementById('q2').value);
+    const hist = got.includes('历史') || got.includes('history') || got.includes('ras') || got.includes('返回') || got.includes('栈');
+    const recover = got.includes('恢复') || got.includes('redirect') || got.includes('误预测') || got.includes('错误') || got.includes('预测');
+    const fb = document.getElementById('q2-fb');
+    const ok = hist && recover;
+    fb.className = ok ? 'feedback good' : 'feedback bad';
+    fb.textContent = ok ? '对。预测本身会推进历史/RAS；误预测时若不恢复，BPU 会用错误上下文继续预测。' : '答案要提到：预测会改变历史/RAS，redirect 时必须恢复到正确预测块之前的状态。';
+  }
+  function checkQ3() {
+    const got = norm(document.getElementById('q3').value);
+    const self = got.includes('自身') || got.includes('重做') || got.includes('replay') || got.includes('flush itself') || got.includes('重新执行');
+    const train = got.includes('训练') || got.includes('bpu') || got.includes('提交') || got.includes('未提交') || got.includes('成功');
+    const fb = document.getElementById('q3-fb');
+    const ok = self && train;
+    fb.className = ok ? 'feedback good' : 'feedback bad';
+    fb.textContent = ok ? '对。flush itself 表示这条指令/路径还要重做，并非已提交的真实路径；拿它训练 BPU 会污染预测器。' : '要区分：branch commit 后可训练；load replay/异常 flush itself 不是成功提交路径，不应训练 BPU。';
+  }
+</script>
+</body>
+</html>
